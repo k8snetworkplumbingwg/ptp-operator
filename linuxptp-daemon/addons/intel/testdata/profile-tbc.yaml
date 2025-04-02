@@ -1,4 +1,4 @@
-name: grandmaster
+name: tbc
 ptpSettings:
   unitTest: /tmp/test
   clockId[ens4f0]: 5799633565432596414
@@ -12,6 +12,7 @@ plugins:
     - id: ens4f0
       part: E810-XXVDA4T
       gnssInput: false
+      upstreamPort: ens4f1
       phaseOutputConnectors:
       - SMA1
       - SMA2
@@ -48,6 +49,8 @@ plugins:
       LocalMaxHoldoverOffSet: 1500
       MaxInSpecOffset: 1500
 ptp4lConf: |
+  [ens4f1]
+  masterOnly 0
   [ens7f0]
   masterOnly 1
   [ens7f1]
@@ -172,4 +175,4 @@ ts2phcConf: |
   ts2phc.extts_polarity rising
   ts2phc.extts_correction 0
   ts2phc.master 0
-ts2phcOpts: ' '
+ts2phcOpts: '-s generic -a --ts2phc.external_pps 1'
