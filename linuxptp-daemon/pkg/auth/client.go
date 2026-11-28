@@ -94,6 +94,7 @@ type AuthenticatedTransport struct {
 	config *Config
 }
 
+// RoundTrip rejects cleartext requests and adds the current bearer token when OAuth is enabled.
 func (t *AuthenticatedTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	if req.URL.Scheme != httpsScheme {
 		if req.Body != nil {

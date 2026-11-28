@@ -414,8 +414,8 @@ func TestSecureSubscribePullPush(t *testing.T) {
 			if !tc.cert {
 				tlsConfig.Certificates = nil
 			}
-			client := &http.Client{Transport: &http.Transport{TLSClientConfig: tlsConfig}, Timeout: testRequestTimeout}
-			defer client.CloseIdleConnections()
+			testClient := &http.Client{Transport: &http.Transport{TLSClientConfig: tlsConfig}, Timeout: testRequestTimeout}
+			defer testClient.CloseIdleConnections()
 			request, requestErr := http.NewRequest(tc.method, api.URL+apiBase+tc.path, nil)
 			if requestErr != nil {
 				t.Fatal(requestErr)
@@ -423,7 +423,7 @@ func TestSecureSubscribePullPush(t *testing.T) {
 			if tc.authorization != "" {
 				request.Header.Set("Authorization", tc.authorization)
 			}
-			testResponse, requestErr := client.Do(request)
+			testResponse, requestErr := testClient.Do(request)
 			if requestErr != nil {
 				t.Fatal(requestErr)
 			}
