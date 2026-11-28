@@ -24,7 +24,10 @@ import (
 
 var GitCommit = "Undefined"
 
-const httpsScheme = "https"
+const (
+	httpsScheme     = "https"
+	callbackTimeout = 2 * time.Second
+)
 
 var (
 	socket         string
@@ -67,7 +70,7 @@ func main() {
 		apiHost = nodeName
 	}
 	var security *cep.Security
-	writer := cep.NewHTTPWriterFunc(2 * time.Second)
+	writer := cep.NewHTTPWriterFunc(callbackTimeout)
 	if authConfigPath != "" {
 		cfg, err := auth.LoadAuthConfig(authConfigPath)
 		if err != nil {
@@ -80,7 +83,7 @@ func main() {
 				glog.Fatalf("TokenReview setup failed: %v", err)
 			}
 		}
-		security, writer, err = cep.NewSecurity(cfg, validator, 2*time.Second)
+		security, writer, err = cep.NewSecurity(cfg, validator, callbackTimeout)
 		if err != nil {
 			glog.Fatalf("security setup failed: %v", err)
 		}

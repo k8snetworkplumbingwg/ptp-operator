@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/rsa"
+	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
@@ -24,6 +25,14 @@ import (
 
 	"github.com/k8snetworkplumbingwg/linuxptp-daemon/pkg/auth"
 	"github.com/k8snetworkplumbingwg/linuxptp-daemon/pkg/ipc"
+)
+
+const (
+	testCallbackTimeout             = 2 * time.Second
+	testEventWaitTimeout            = 2 * time.Second
+	testProvisioningCallbackTimeout = time.Second
+	testReloadPollInterval          = 25 * time.Millisecond
+	testRequestTimeout              = 5 * time.Second
 )
 
 func securityTestConfig(t *testing.T) *auth.Config {
@@ -57,7 +66,7 @@ func TestLiveTLSReload(t *testing.T) {
 	if err := os.WriteFile(cfg.ServiceAccountToken, []byte("test-token"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	security, writer, setupErr := NewSecurity(cfg, testValidator{true}, 2*time.Second)
+	security, writer, setupErr := NewSecurity(cfg, testValidator{true}, testCallbackTimeout)
 	if setupErr != nil {
 		t.Fatal(setupErr)
 	}
@@ -114,11 +123,20 @@ func TestLiveTLSReload(t *testing.T) {
 	go security.material.watch(ctx)
 	deadline := time.Now().Add(2 * tlsReloadInterval)
 	for security.material.current.Load() == old && time.Now().Before(deadline) {
-		time.Sleep(25 * time.Millisecond)
+		time.Sleep(testReloadPollInterval)
 	}
 	current := security.material.current.Load()
 	if current == old {
 		t.Fatal("watcher did not activate rotated TLS material")
+	}
+	for _, path := range []string{cfg.CACertPath, cfg.ServerCertPath, cfg.ServerKeyPath, cfg.ClientCertPath, cfg.ClientKeyPath} {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if current.digests[path] != sha256.Sum256(data) {
+			t.Fatalf("snapshot digest does not match rotated TLS material at %s", path)
+		}
 	}
 	if slices.Equal(old.serverLeaf.Raw, current.serverLeaf.Raw) ||
 		slices.Equal(old.clientLeaf.Raw, current.clientLeaf.Raw) {
@@ -143,7 +161,7 @@ func TestSecurityStartsWithoutOutboundClientIdentity(t *testing.T) {
 	cfg.ClientCertPath = filepath.Join(dir, "tls.crt")
 	cfg.ClientKeyPath = filepath.Join(dir, "tls.key")
 
-	security, writer, err := NewSecurity(cfg, testValidator{true}, time.Second)
+	security, writer, err := NewSecurity(cfg, testValidator{true}, testProvisioningCallbackTimeout)
 	if err != nil {
 		t.Fatalf("start inbound security without callback identity: %v", err)
 	}
@@ -221,7 +239,7 @@ func TestSecurityStartsWithoutOutboundClientIdentity(t *testing.T) {
 
 func TestSecuredCallbackTLSAndTokenRotation(t *testing.T) {
 	cfg := securityTestConfig(t)
-	security, writer, err := NewSecurity(cfg, testValidator{true}, 2*time.Second)
+	security, writer, err := NewSecurity(cfg, testValidator{true}, testCallbackTimeout)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -297,7 +315,7 @@ func TestSecureSubscribePullPush(t *testing.T) {
 	if writeErr := os.WriteFile(cfg.ServiceAccountToken, []byte("test-token"), 0600); writeErr != nil {
 		t.Fatal(writeErr)
 	}
-	security, writer, err := NewSecurity(cfg, testValidator{true}, 2*time.Second)
+	security, writer, err := NewSecurity(cfg, testValidator{true}, testCallbackTimeout)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -348,7 +366,7 @@ func TestSecureSubscribePullPush(t *testing.T) {
 			if !strings.Contains(string(data), resource) {
 				t.Fatalf("unexpected event: %s", data)
 			}
-		case <-time.After(2 * time.Second):
+		case <-time.After(testEventWaitTimeout):
 			t.Fatal("no authenticated notification received")
 		}
 	}
@@ -396,7 +414,7 @@ func TestSecureSubscribePullPush(t *testing.T) {
 			if !tc.cert {
 				tlsConfig.Certificates = nil
 			}
-			client := &http.Client{Transport: &http.Transport{TLSClientConfig: tlsConfig}, Timeout: 5 * time.Second}
+			client := &http.Client{Transport: &http.Transport{TLSClientConfig: tlsConfig}, Timeout: testRequestTimeout}
 			defer client.CloseIdleConnections()
 			request, requestErr := http.NewRequest(tc.method, api.URL+apiBase+tc.path, nil)
 			if requestErr != nil {
@@ -550,7 +568,7 @@ func TestNativeRouteBoundary(t *testing.T) {
 
 func TestSecurityFailsClosedOnIncompleteConfiguration(t *testing.T) {
 	for _, cfg := range []*auth.Config{nil, {ServerConfig: &auth.ServerConfig{EnableMTLS: true}}, {ServerConfig: &auth.ServerConfig{EnableOAuth: true}}} {
-		if _, _, err := NewSecurity(cfg, nil, 2*time.Second); err == nil {
+		if _, _, err := NewSecurity(cfg, nil, testCallbackTimeout); err == nil {
 			t.Fatal("accepted incomplete security configuration")
 		}
 	}

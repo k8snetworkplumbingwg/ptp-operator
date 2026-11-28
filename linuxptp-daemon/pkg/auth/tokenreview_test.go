@@ -33,6 +33,8 @@ import (
 	"k8s.io/client-go/rest"
 )
 
+const testCacheExpiryTTL = 10 * time.Millisecond
+
 // fakeReviewer is a programmable tokenReviewer for tests.
 type fakeReviewer struct {
 	calls  atomic.Int32
@@ -165,11 +167,11 @@ func TestValidateToken_CacheKeyDistinctByAudience(t *testing.T) {
 
 func TestValidateToken_CacheExpiry(t *testing.T) {
 	fr := &fakeReviewer{handle: authenticated("u", []string{"aud1"})}
-	v := fr.validator(t, 10*time.Millisecond)
+	v := fr.validator(t, testCacheExpiryTTL)
 
 	_, err := v.ValidateToken(context.Background(), "tok", []string{"aud1"})
 	assert.NoError(t, err)
-	time.Sleep(20 * time.Millisecond)
+	time.Sleep(2 * testCacheExpiryTTL)
 	_, err = v.ValidateToken(context.Background(), "tok", []string{"aud1"})
 	assert.NoError(t, err)
 	assert.Equal(t, 2, int(fr.calls.Load()), "expired cache entry must trigger re-validation")

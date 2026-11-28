@@ -37,6 +37,7 @@ import (
 // that token revocation takes effect quickly while still absorbing bursts of
 // requests carrying the same token.
 const defaultTokenCacheTTL = 30 * time.Second
+const tokenReviewRequestTimeout = 10 * time.Second
 
 // Cache only successful reviews, bounded in both time and cardinality.
 const maxTokenCacheEntries = 4096
@@ -63,7 +64,7 @@ func NewTokenReviewValidator() (*TokenReviewValidator, error) {
 		return nil, fmt.Errorf("failed to build kubernetes config for TokenReview: %w", err)
 	}
 
-	config.Timeout = 10 * time.Second
+	config.Timeout = tokenReviewRequestTimeout
 	return newTokenReviewValidator(config, defaultTokenCacheTTL)
 }
 
