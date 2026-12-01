@@ -50,8 +50,7 @@ type TokenReviewValidator struct {
 }
 
 // NewTokenReviewValidator builds a validator using an in-cluster config (or
-// KUBECONFIG when set). The pod's ServiceAccount must be bound to the
-// system:auth-delegator ClusterRole so it may create TokenReviews.
+// KUBECONFIG when set). The pod's ServiceAccount needs cluster-scoped permission to create TokenReviews.
 func NewTokenReviewValidator() (*TokenReviewValidator, error) {
 	var config *rest.Config
 	var err error

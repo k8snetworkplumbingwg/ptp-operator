@@ -23,7 +23,8 @@ The JSON options retain CEPv1 names:
   "serviceAccountToken": "/var/run/event-api-token/token",
   "allowedCallbackHosts": ["consumer-events-subscription-service.cloud-events.svc.cluster.local"],
   "tlsMinVersion": "VersionTLS12",
-  "tlsCipherSuites": []
+  "tlsCipherSuites": [],
+  "tlsGroups": []
 }
 ```
 
@@ -55,8 +56,7 @@ serverAuth usage, while outbound callbacks require a clientAuth certificate.
 The HTTPS listener can start before the outbound client certificate and key are
 provisioned. Callbacks fail until a reload installs a usable client identity.
 Callback requests use HTTPS,
-verify the server hostname, present the client certificate and reread the token
-file through client-go on each request. Before any credential-bearing request, including one from
+verify the server hostname, present the client certificate and reread the configured token file on each request. Before any credential-bearing request, including one from
 a restored subscription or an HTTPS redirect, the callback hostname must match
 `allowedCallbackHosts`. Exact names and leading `*.` subdomain patterns are
 supported; the operator uses the standard consumer Service name rather than a
@@ -77,8 +77,7 @@ misses fail closed during API outages; cached successes can survive until their
 TTL expires. The cache TTL is not capped by token expiry. OAuth naming denotes
 bearer validation, not OAuth login, issuance, refresh or scope enforcement.
 
-Upstream operator deployment enables security by default. The later 5.1 backport
-must preserve explicit opt-in defaults; 5.2 defaults on. For an unsecured test
+The initial upstream operator deployment and the 5.1 release target default security off. Enable both flags for full protection. Default-on upstream and 5.2 are delivery targets after secured CI passes. For an unsecured test
 deployment set SECURED=false ENABLE_EVENT_AUTH=false in the operator. The binary
 retains plaintext compatibility when no auth config or TLS flags are supplied.
 
