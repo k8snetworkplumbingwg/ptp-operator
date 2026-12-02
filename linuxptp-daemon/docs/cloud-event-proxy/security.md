@@ -80,8 +80,8 @@ misses fail closed during API outages; cached successes can survive until their
 TTL expires. The cache TTL is not capped by token expiry. OAuth naming denotes
 bearer validation, not OAuth login, issuance, refresh or scope enforcement.
 
-The initial upstream operator deployment and the 5.1 release target default security off. Enable both flags for full protection. Default-on upstream and 5.2 are delivery targets after secured CI passes. For an unsecured test
-deployment set SECURED=false ENABLE_EVENT_AUTH=false in the operator. The binary
+The initial upstream operator deployment and the 5.1 release target default security off. Deploy the operator with `SECURED=true` for full protection. Default-on upstream and 5.2 are delivery targets after secured CI passes. For an unsecured test
+deployment, use `SECURED=false` in the operator Makefile. The binary
 retains plaintext compatibility when no auth config or TLS flags are supplied.
 
 ## Local validation
