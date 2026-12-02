@@ -56,6 +56,8 @@ func securityTestConfig(t *testing.T) *auth.Config {
 	return cfg
 }
 
+// TestNodeServingHostnameVerification checks that a client accepts the serving
+// certificate for its target node and rejects it when configured for another node.
 func TestNodeServingHostnameVerification(t *testing.T) {
 	cfg := securityTestConfig(t)
 	serverTLS, err := cfg.CreateServerTLSConfig()
@@ -89,8 +91,9 @@ func TestNodeServingHostnameVerification(t *testing.T) {
 	}
 }
 
-// Exercise the actual handlers and PubSub writer over TLS, including initial
-// notification and later push, over real loopback connections.
+// TestSecureSubscribePullPush exercises subscription creation, CurrentState,
+// the initial notification, and a later event push over real loopback TLS.
+// It also checks credential enforcement on the publisher routes.
 func TestSecureSubscribePullPush(t *testing.T) {
 	cfg := securityTestConfig(t)
 	cfg.RequiredAudiences = []string{"event-api"}
@@ -226,51 +229,8 @@ func (v testValidator) ValidateToken(_ context.Context, token string, audiences 
 	return &auth.TokenInfo{Username: "consumer"}, nil
 }
 
-func TestProtectedRouteAuthentication(t *testing.T) {
-	for _, remote := range []string{"192.0.2.1:1234", "127.0.0.1:1234", "127.0.0.2:1234", "[::1]:1234", "[::ffff:127.0.0.1]:1234", "malformed"} {
-		for _, route := range []string{"subscriptions", "subscriptions/id", "publishers", "cluster/node/test/sync/ptp-status/lock-state/CurrentState"} {
-			for _, tc := range []struct {
-				name                  string
-				mtls, oauth           bool
-				cert, token, accepted bool
-				want                  int
-			}{
-				{"neither", true, true, false, false, true, 401},
-				{"certificate only", true, true, true, false, true, 401},
-				{"token only", true, true, false, true, true, 401},
-				{"rejected token", true, true, true, true, false, 401},
-				{"both", true, true, true, true, true, 204},
-				{"mtls missing", true, false, false, false, true, 401},
-				{"mtls valid", true, false, true, false, true, 204},
-				{"oauth missing", false, true, false, false, true, 401},
-				{"oauth valid", false, true, false, true, true, 204},
-				{"disabled", false, false, false, false, false, 204},
-			} {
-				t.Run(remote+"/"+route+"/"+tc.name, func(t *testing.T) {
-					s := &auth.Security{Config: &auth.Config{ServerConfig: &auth.ServerConfig{EnableMTLS: tc.mtls, EnableOAuth: tc.oauth, RequiredAudiences: []string{"event-api"}}}, Validator: testValidator{tc.accepted}}
-					request := httptest.NewRequest(http.MethodGet, apiBase+route, nil)
-					request.RemoteAddr = remote
-					// Neither a caller-controlled host nor forwarding headers grant trust.
-					request.Host = "localhost"
-					request.Header.Set("X-Forwarded-For", "127.0.0.1")
-					request.Header.Set("Forwarded", "for=127.0.0.1")
-					if tc.cert {
-						request.TLS = &tls.ConnectionState{VerifiedChains: [][]*x509.Certificate{{{}}}}
-					}
-					if tc.token {
-						request.Header.Set("Authorization", "Bearer test-token")
-					}
-					response := httptest.NewRecorder()
-					s.Protect(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(204) })).ServeHTTP(response, request)
-					if response.Code != tc.want {
-						t.Fatalf("got %d want %d", response.Code, tc.want)
-					}
-				})
-			}
-		}
-	}
-}
-
+// TestAuthenticationExceptions checks that only the exact GET health route
+// succeeds without credentials, for both remote and loopback callers.
 func TestAuthenticationExceptions(t *testing.T) {
 	s := &auth.Security{Config: &auth.Config{ServerConfig: &auth.ServerConfig{EnableMTLS: true, EnableOAuth: true}}}
 	handler := (&CloudEventProxy{Security: s}).Handler()
@@ -299,7 +259,8 @@ func TestAuthenticationExceptions(t *testing.T) {
 	}
 }
 
-// Native CEPv2 never exposes legacy registration, injection or debug handlers.
+// TestNativeRouteBoundary checks that legacy registration, event injection, and
+// debug operations stay unavailable with security enabled or disabled.
 func TestNativeRouteBoundary(t *testing.T) {
 	for _, secured := range []bool{false, true} {
 		store, err := NewDiskStore(filepath.Join(t.TempDir(), "subscriptions.json"))

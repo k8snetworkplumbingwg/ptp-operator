@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"crypto/tls"
+	"crypto/x509"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -264,6 +265,49 @@ func TestSecurityFailsClosedOnIncompleteConfiguration(t *testing.T) {
 	for _, cfg := range []*Config{nil, {ServerConfig: &ServerConfig{EnableMTLS: true}}, {ServerConfig: &ServerConfig{EnableOAuth: true}}} {
 		if _, _, err := NewSecurity(cfg, nil, testCallbackTimeout); err == nil {
 			t.Fatal("accepted incomplete security configuration")
+		}
+	}
+}
+
+func TestProtectAuthentication(t *testing.T) {
+	for _, remote := range []string{"192.0.2.1:1234", "127.0.0.1:1234", "127.0.0.2:1234", "[::1]:1234", "[::ffff:127.0.0.1]:1234", "malformed"} {
+		for _, tc := range []struct {
+			name                  string
+			mtls, oauth           bool
+			cert, token, accepted bool
+			want                  int
+		}{
+			{"neither", true, true, false, false, true, 401},
+			{"certificate only", true, true, true, false, true, 401},
+			{"token only", true, true, false, true, true, 401},
+			{"rejected token", true, true, true, true, false, 401},
+			{"both", true, true, true, true, true, 204},
+			{"mtls missing", true, false, false, false, true, 401},
+			{"mtls valid", true, false, true, false, true, 204},
+			{"oauth missing", false, true, false, false, true, 401},
+			{"oauth valid", false, true, false, true, true, 204},
+			{"disabled", false, false, false, false, false, 204},
+		} {
+			t.Run(remote+"/"+tc.name, func(t *testing.T) {
+				s := &Security{Config: &Config{ServerConfig: &ServerConfig{EnableMTLS: tc.mtls, EnableOAuth: tc.oauth, RequiredAudiences: []string{"event-api"}}}, Validator: testValidator{tc.accepted}}
+				request := httptest.NewRequest(http.MethodGet, "/protected", nil)
+				request.RemoteAddr = remote
+				// Neither a caller-controlled host nor forwarding headers grant trust.
+				request.Host = "localhost"
+				request.Header.Set("X-Forwarded-For", "127.0.0.1")
+				request.Header.Set("Forwarded", "for=127.0.0.1")
+				if tc.cert {
+					request.TLS = &tls.ConnectionState{VerifiedChains: [][]*x509.Certificate{{{}}}}
+				}
+				if tc.token {
+					request.Header.Set("Authorization", "Bearer test-token")
+				}
+				response := httptest.NewRecorder()
+				s.Protect(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(204) })).ServeHTTP(response, request)
+				if response.Code != tc.want {
+					t.Fatalf("got %d want %d", response.Code, tc.want)
+				}
+			})
 		}
 	}
 }
