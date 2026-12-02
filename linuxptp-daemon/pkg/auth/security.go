@@ -1,28 +1,27 @@
-package cep
+package auth
 
 import (
 	"bytes"
+	"context"
 	"crypto/tls"
 	"fmt"
 	"io"
 	"net/http"
 	"strings"
 	"time"
-
-	"github.com/k8snetworkplumbingwg/linuxptp-daemon/pkg/auth"
 )
 
 // Security holds the listener configuration and bearer validator.
 type Security struct {
-	Config    *auth.Config
+	Config    *Config
 	TLS       *tls.Config
-	Validator auth.TokenValidator
+	Validator TokenValidator
 	material  *tlsMaterial
 }
 
 // NewSecurity creates inbound authentication and an outbound callback writer
 // with the supplied callback request timeout.
-func NewSecurity(config *auth.Config, validator auth.TokenValidator, callbackTimeout time.Duration) (*Security, WriterFunc, error) {
+func NewSecurity(config *Config, validator TokenValidator, callbackTimeout time.Duration) (*Security, func(string) io.Writer, error) {
 	if config == nil {
 		return nil, nil, fmt.Errorf("authentication configuration is required")
 	}
@@ -43,7 +42,7 @@ func NewSecurity(config *auth.Config, validator auth.TokenValidator, callbackTim
 	var plainClient *http.Client
 	if security.material == nil {
 		var err error
-		plainClient, err = auth.NewAuthenticatedClientWithTimeout(config, callbackTimeout)
+		plainClient, err = NewAuthenticatedClientWithTimeout(config, callbackTimeout)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -92,7 +91,16 @@ func (w *authenticatedWriter) Write(data []byte) (int, error) {
 	return len(data), nil
 }
 
-func (s *Security) protect(next http.Handler) http.Handler {
+// WatchTLSReload polls the mounted TLS files until ctx is cancelled.
+func (s *Security) WatchTLSReload(ctx context.Context) {
+	if s.material != nil {
+		s.material.watch(ctx)
+	}
+}
+
+// Protect requires each enabled credential before invoking the handler.
+// Wrap only routes that require authentication.
+func (s *Security) Protect(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if s == nil || s.Config == nil || !s.Config.IsAuthenticationEnabled() {
 			next.ServeHTTP(w, r)

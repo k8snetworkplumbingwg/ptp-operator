@@ -70,7 +70,10 @@ trust fail validation, reload keeps the previous snapshot. If inbound TLS
 material is valid but the outbound mTLS identity is missing or unusable,
 reload publishes the new inbound configuration with callbacks disabled. A later
 successful reload restores callback delivery once the outbound credentials
-are usable.
+are usable. The publisher checks TLS material every five seconds and resumes
+delivery for subsequent events on existing subscriptions. It does not queue
+or replay failed callback writes, including the initial notification. Consumers
+can pull CurrentState to recover the latest state.
 
 TokenReview successes are cached for 30 seconds with a 4096-entry bound. Cache
 misses fail closed during API outages; cached successes can survive until their

@@ -67,7 +67,7 @@ func (f *fakeReviewer) validator(t *testing.T, ttl time.Duration) *TokenReviewVa
 }
 
 func authenticated(user string, audiences []string) func(tr *authnv1.TokenReview) (*authnv1.TokenReview, error) {
-	return func(tr *authnv1.TokenReview) (*authnv1.TokenReview, error) {
+	return func(_ *authnv1.TokenReview) (*authnv1.TokenReview, error) {
 		return &authnv1.TokenReview{
 			Status: authnv1.TokenReviewStatus{
 				Authenticated: true,

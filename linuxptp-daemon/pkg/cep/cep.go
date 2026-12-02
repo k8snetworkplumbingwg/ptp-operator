@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/k8snetworkplumbingwg/linuxptp-daemon/pkg/auth"
 	"github.com/k8snetworkplumbingwg/linuxptp-daemon/pkg/ipc"
 	"github.com/redhat-cne/sdk-go/pkg/event"
 	"github.com/redhat-cne/sdk-go/pkg/event/ptp"
@@ -173,7 +174,7 @@ func setDataValue(e *event.Event, dv event.DataValue) bool {
 
 // CloudEventProxy connects PubSub, EventCache, and the REST API.
 type CloudEventProxy struct {
-	Security *Security
+	Security *auth.Security
 	cache    *EventCache
 	pubSub   *PubSub
 	// baseURL is the externally reachable root of this API server (scheme://host:port, no path).
@@ -229,9 +230,9 @@ func (l *CloudEventProxy) handleIncomingEvents(r io.Reader) {
 
 // Handler returns the HTTP handler for the CloudEvent REST API.
 func (l *CloudEventProxy) Handler() http.Handler {
-	mux := http.NewServeMux()
-	outer := http.NewServeMux()
-	outer.HandleFunc(apiBase+"health", func(w http.ResponseWriter, r *http.Request) {
+	protectedMux := http.NewServeMux()
+	externalMux := http.NewServeMux()
+	externalMux.HandleFunc(apiBase+"health", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {
 			w.Header().Set("Allow", http.MethodGet)
 			writeProblem(w, http.StatusMethodNotAllowed, "method not allowed")
@@ -242,13 +243,13 @@ func (l *CloudEventProxy) Handler() http.Handler {
 	})
 	if l.pubSub != nil {
 		subPattern := apiBase + subscriptionsPath
-		mux.HandleFunc(subPattern, l.subscriptionHandler)
-		mux.HandleFunc(subPattern+"/", l.subscriptionHandler)
+		protectedMux.HandleFunc(subPattern, l.subscriptionHandler)
+		protectedMux.HandleFunc(subPattern+"/", l.subscriptionHandler)
 	}
-	mux.HandleFunc(apiBase+publishersPath, l.publishersHandler)
-	mux.HandleFunc(apiBase, l.currentStateHandler)
-	outer.Handle("/", l.Security.protect(mux))
-	return outer
+	protectedMux.HandleFunc(apiBase+publishersPath, l.publishersHandler)
+	protectedMux.HandleFunc(apiBase, l.currentStateHandler)
+	externalMux.Handle("/", l.Security.Protect(protectedMux))
+	return externalMux
 }
 
 // AcceptDaemonConnections wait for a new connection on the listener and handles new events
@@ -295,11 +296,9 @@ func (l *CloudEventProxy) ListenAndServe(ctx context.Context, port int, certFile
 		server.TLSConfig = l.Security.TLS
 		certFile, keyFile = "", ""
 		useTLS = true
-		if l.Security.material != nil {
-			reloadCtx, cancel := context.WithCancel(ctx)
-			defer cancel()
-			go l.Security.material.watch(reloadCtx)
-		}
+		reloadCtx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		go l.Security.WatchTLSReload(reloadCtx)
 	}
 	go func() {
 		<-ctx.Done()

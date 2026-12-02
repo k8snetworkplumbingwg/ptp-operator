@@ -69,7 +69,7 @@ func main() {
 	if apiHost == "" {
 		apiHost = nodeName
 	}
-	var security *cep.Security
+	var security *auth.Security
 	writer := cep.NewHTTPWriterFunc(callbackTimeout)
 	if authConfigPath != "" {
 		cfg, err := auth.LoadAuthConfig(authConfigPath)
@@ -83,7 +83,7 @@ func main() {
 				glog.Fatalf("TokenReview setup failed: %v", err)
 			}
 		}
-		security, writer, err = cep.NewSecurity(cfg, validator, callbackTimeout)
+		security, writer, err = auth.NewSecurity(cfg, validator, callbackTimeout)
 		if err != nil {
 			glog.Fatalf("security setup failed: %v", err)
 		}

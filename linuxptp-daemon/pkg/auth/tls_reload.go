@@ -1,4 +1,4 @@
-package cep
+package auth
 
 import (
 	"context"
@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/golang/glog"
-	"github.com/k8snetworkplumbingwg/linuxptp-daemon/pkg/auth"
 	"k8s.io/apimachinery/pkg/util/wait"
 )
 
@@ -27,7 +26,7 @@ type tlsSnapshot struct {
 }
 
 type tlsMaterial struct {
-	config  *auth.Config
+	config  *Config
 	timeout time.Duration
 	current atomic.Pointer[tlsSnapshot]
 }
@@ -36,13 +35,13 @@ type tlsMaterial struct {
 // listener's polling goroutine. Readers use immutable configuration snapshots.
 func (m *tlsMaterial) reload() error {
 	serverPaths := m.config.ServerTLSPaths()
-	files, err := auth.ReadTLSFiles(nil, serverPaths[:]...)
+	files, err := ReadTLSFiles(nil, serverPaths[:]...)
 	if err != nil {
 		return err
 	}
 	var callbackErr error
 	if m.config.EnableMTLS {
-		files, callbackErr = auth.ReadTLSFiles(files, m.config.ClientCertPath, m.config.ClientKeyPath)
+		files, callbackErr = ReadTLSFiles(files, m.config.ClientCertPath, m.config.ClientKeyPath)
 	}
 	digests := make(map[string][sha256.Size]byte, len(files))
 	for path, content := range files {
@@ -77,7 +76,7 @@ func (m *tlsMaterial) reload() error {
 		var clientTLS *tls.Config
 		clientTLS, err = m.config.CreateTLSConfigFromFiles(files)
 		if err == nil {
-			client, err = auth.ConfigureAuthenticatedClient(&http.Client{Timeout: m.timeout}, m.config, clientTLS)
+			client, err = ConfigureAuthenticatedClient(&http.Client{Timeout: m.timeout}, m.config, clientTLS)
 		}
 		if err == nil && m.config.EnableMTLS {
 			clientLeaf = clientTLS.Certificates[0].Leaf
@@ -92,6 +91,9 @@ func (m *tlsMaterial) reload() error {
 			clientLeaf = nil
 		}
 	}
+	// Adopt valid inbound trust even if the outbound identity cannot load.
+	// Dropping the old client stops callbacks from using a removed identity.
+	// The next poll can restore outbound delivery once credentials are usable.
 	m.current.Store(&tlsSnapshot{
 		digests: digests, server: server, client: client,
 		serverLeaf: serverLeaf, clientLeaf: clientLeaf,

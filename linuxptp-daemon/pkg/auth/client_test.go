@@ -51,13 +51,13 @@ func TestRedirectOAuthAuthorization(t *testing.T) {
 		{"https://unlisted.example/events", ""},
 	} {
 		t.Run(tc.url, func(t *testing.T) {
-			req, err := http.NewRequest(http.MethodPost, tc.url, nil)
-			require.NoError(t, err)
-			err = ac.CheckRedirect(req, []*http.Request{initial})
+			req, requestErr := http.NewRequest(http.MethodPost, tc.url, nil)
+			require.NoError(t, requestErr)
+			redirectErr := ac.CheckRedirect(req, []*http.Request{initial})
 			if tc.url != initial.URL.String() {
-				require.Error(t, err)
+				require.Error(t, redirectErr)
 			} else {
-				require.NoError(t, err)
+				require.NoError(t, redirectErr)
 			}
 			assert.Equal(t, tc.want, req.Header.Get("Authorization"))
 		})
@@ -124,7 +124,10 @@ func TestDo_OAuthRejectsCleartext(t *testing.T) {
 	require.NoError(t, err)
 
 	req, _ := http.NewRequest("GET", "http://insecure.example.com/x", nil)
-	_, err = ac.Do(req)
+	resp, err := ac.Do(req)
+	if resp != nil {
+		resp.Body.Close()
+	}
 	assert.Error(t, err, "bearer token must not be sent over cleartext http")
 }
 
@@ -165,22 +168,22 @@ func TestHTTPMethods_NoAuth(t *testing.T) {
 		func() (*http.Response, error) { return ac.Get(ts.URL) },
 		func() (*http.Response, error) { return ac.Post(ts.URL, "application/json", strings.NewReader(`{}`)) },
 		func() (*http.Response, error) {
-			req, err := http.NewRequest(http.MethodPut, ts.URL, nil)
-			if err != nil {
-				return nil, err
+			req, requestErr := http.NewRequest(http.MethodPut, ts.URL, nil)
+			if requestErr != nil {
+				return nil, requestErr
 			}
 			return ac.Do(req)
 		},
 		func() (*http.Response, error) {
-			req, err := http.NewRequest(http.MethodDelete, ts.URL, nil)
-			if err != nil {
-				return nil, err
+			req, requestErr := http.NewRequest(http.MethodDelete, ts.URL, nil)
+			if requestErr != nil {
+				return nil, requestErr
 			}
 			return ac.Do(req)
 		},
 	} {
-		resp, err := call()
-		require.NoError(t, err)
+		resp, callErr := call()
+		require.NoError(t, callErr)
 		resp.Body.Close()
 	}
 	assert.Equal(t, []string{"GET", "POST", "PUT", "DELETE"}, seen)
