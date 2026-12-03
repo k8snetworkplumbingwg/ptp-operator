@@ -70,7 +70,7 @@ JUNIT_OUTPUT_DIR="${JUNIT_OUTPUT_DIR:-/tmp/artifacts}"
 JUNIT_OUTPUT_FILE="${JUNIT_OUTPUT_FILE:-unit_report.xml}"
 SUITE="${SCRIPT_DIR}/../test/conformance"
 export KUBECONFIG=${KUBECONFIG:-~/.kube/config}
-go install github.com/onsi/ginkgo/v2/ginkgo
+(cd "${SCRIPT_DIR}/../test" && GOFLAGS=-mod=mod go install github.com/onsi/ginkgo/v2/ginkgo)
 export PATH="${GOPATH:-$HOME/go}/bin:${PATH}"
 
 mkdir -p "$JUNIT_OUTPUT_DIR"
@@ -143,7 +143,6 @@ else
 fi
 export USE_CONTAINER_CMDS=
 export PTP_LOG_LEVEL
-export GOFLAGS=-mod=vendor
 export KEEP_PTPCONFIG="${KEEP_PTPCONFIG:-true}"
 
 export SKIP_INTERFACES="${SKIP_INTERFACES:-eth0}"
