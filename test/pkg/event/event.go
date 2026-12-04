@@ -19,6 +19,7 @@ import (
 	"github.com/k8snetworkplumbingwg/ptp-operator/test/pkg"
 	"github.com/k8snetworkplumbingwg/ptp-operator/test/pkg/client"
 	testclient "github.com/k8snetworkplumbingwg/ptp-operator/test/pkg/client"
+	"github.com/k8snetworkplumbingwg/ptp-operator/test/pkg/logging"
 	"github.com/k8snetworkplumbingwg/ptp-operator/test/pkg/namespaces"
 	"github.com/k8snetworkplumbingwg/ptp-operator/test/pkg/pods"
 	"github.com/k8snetworkplumbingwg/ptp-operator/test/pkg/ptphelper"
@@ -237,6 +238,8 @@ func CreateConsumerAppWithSidecar(nodeNameFull string) (err error) {
 		return err
 	}
 
+	logging.CollectConsumerPodLogs(podInstance)
+
 	//wait for pod to be ready
 	err = pods.WaitForCondition(client.Client, podInstance, corev1.ContainersReady, corev1.ConditionTrue, 5*time.Minute)
 	if err != nil {
@@ -343,6 +346,8 @@ func CreateConsumerApp(nodeNameFull string) (err error) {
 	if err != nil {
 		return err
 	}
+
+	logging.CollectConsumerPodLogs(podInstance)
 
 	//wait for pod to be ready
 	err = pods.WaitForCondition(client.Client, podInstance, corev1.ContainersReady, corev1.ConditionTrue, 5*time.Minute)

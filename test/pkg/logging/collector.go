@@ -63,6 +63,7 @@ type PodLogCollector struct {
 // fileWriterSet manages individual file writers
 type fileWriterSet struct {
 	ptpOperatorWriter *fileWriter
+	consumerWriter    *fileWriter
 	nodeWriters       map[string]*nodeFileWriters // key: nodeName
 	mu                sync.Mutex                  // Only for nodeWriters map creation
 }
@@ -171,6 +172,15 @@ func StartLogCollection(suiteName string) error {
 	// Start the writer goroutine
 	collector.wg.Add(1)
 	go collector.writers.ptpOperatorWriter.run(&collector.wg)
+
+	consumerWriter, err := newFileWriter(ctx, filepath.Join(logDir, "consumer.log"))
+	if err != nil {
+		logrus.Warnf("Failed to create consumer log writer: %v", err)
+	} else {
+		collector.writers.consumerWriter = consumerWriter
+		collector.wg.Add(1)
+		go consumerWriter.run(&collector.wg)
+	}
 
 	// Write suite start marker
 	if ShouldWriteTestMarkers() {
@@ -440,6 +450,10 @@ func (fws *fileWriterSet) writeToAll(msg string) {
 		fws.ptpOperatorWriter.write(msg + "\n")
 	}
 
+	if fws.consumerWriter != nil {
+		fws.consumerWriter.write(msg + "\n")
+	}
+
 	// Write to all node files
 	fws.mu.Lock()
 	nodeWriters := make([]*nodeFileWriters, 0, len(fws.nodeWriters))
@@ -462,6 +476,9 @@ func (fws *fileWriterSet) writeToAll(msg string) {
 func (fws *fileWriterSet) closeAll() {
 	if fws.ptpOperatorWriter != nil {
 		fws.ptpOperatorWriter.close()
+	}
+	if fws.consumerWriter != nil {
+		fws.consumerWriter.close()
 	}
 
 	fws.mu.Lock()
@@ -600,6 +617,51 @@ func (c *PodLogCollector) processWatchEvents(labelSelector string, onPodReady fu
 // Log Streaming
 // ============================================================================
 
+// CollectConsumerPodLogs attaches to each consumer as soon as it is created.
+func CollectConsumerPodLogs(pod *corev1.Pod) {
+	c := collector
+	if c == nil || c.writers.consumerWriter == nil {
+		return
+	}
+	for _, container := range pod.Spec.Containers {
+		c.wg.Add(1)
+		go func() {
+			defer c.wg.Done()
+			c.streamConsumerContainer(pod, container.Name)
+		}()
+	}
+}
+
+func (c *PodLogCollector) streamConsumerContainer(pod *corev1.Pod, container string) {
+	writer := c.writers.consumerWriter
+	source := fmt.Sprintf("%s/%s/%s", pod.Name, pod.UID, container)
+	pods := testclient.Client.CoreV1().Pods(pod.Namespace)
+	var since *metav1.Time
+	var restartCount int32
+	retryUntilDone(c.ctx, watcherRetryDelay, func() bool {
+		current, err := pods.Get(c.ctx, pod.Name, metav1.GetOptions{})
+		if apierrors.IsNotFound(err) || (err == nil && current.UID != pod.UID) {
+			return false
+		}
+		if err != nil {
+			logrus.Debugf("Could not get consumer pod %s: %v", source, err)
+			return true
+		}
+
+		for _, status := range current.Status.ContainerStatuses {
+			if status.Name == container && status.RestartCount > restartCount {
+				previous := &corev1.PodLogOptions{Container: container, Previous: true, Timestamps: true, SinceTime: since}
+				since, _ = c.streamPodLogsOnce(pod.Namespace, pod.Name, source, writer, previous)
+				restartCount = status.RestartCount
+				break
+			}
+		}
+		options := &corev1.PodLogOptions{Container: container, Follow: true, Timestamps: true, SinceTime: since}
+		since, _ = c.streamPodLogsOnce(pod.Namespace, pod.Name, source, writer, options)
+		return true
+	})
+}
+
 func (c *PodLogCollector) streamDaemonContainer(podName, nodeName, containerName string) {
 	// Get the appropriate writer for this node/container
 	writers := c.writers.getOrCreateNodeWriters(nodeName)
@@ -632,7 +694,8 @@ func (c *PodLogCollector) streamPodLogs(podName, containerName string, writer *f
 
 	var sinceTime *metav1.Time
 	retryUntilDone(c.ctx, watcherRetryDelay, func() bool {
-		lastLogTime, err := c.streamPodLogsOnce(podName, containerName, writer, sinceTime)
+		options := &corev1.PodLogOptions{Container: containerName, Follow: true, Timestamps: true, SinceTime: sinceTime}
+		lastLogTime, err := c.streamPodLogsOnce(pkg.PtpLinuxDaemonNamespace, podName, podName, writer, options)
 		if lastLogTime != nil {
 			sinceTime = lastLogTime
 		}
@@ -658,28 +721,23 @@ func retryUntilDone(ctx context.Context, delay time.Duration, attempt func() boo
 }
 
 func (c *PodLogCollector) streamPodLogsOnce(
-	podName, containerName string,
+	namespace, podName, source string,
 	writer *fileWriter,
-	sinceTime *metav1.Time,
+	options *corev1.PodLogOptions,
 ) (*metav1.Time, error) {
-	logOptions := &corev1.PodLogOptions{Follow: true, Timestamps: true, SinceTime: sinceTime}
-	if containerName != "" {
-		logOptions.Container = containerName
-	}
-
-	req := testclient.Client.CoreV1().Pods(pkg.PtpLinuxDaemonNamespace).GetLogs(podName, logOptions)
+	req := testclient.Client.CoreV1().Pods(namespace).GetLogs(podName, options)
 	stream, err := req.Stream(c.ctx)
 	if err != nil {
-		logrus.Debugf("Failed to stream logs from pod %s: %v", podName, err)
-		return sinceTime, err
+		logrus.Debugf("Failed to stream logs from %s: %v", source, err)
+		return options.SinceTime, err
 	}
 	defer stream.Close()
-	if containerName != "" {
-		writer.write(createStreamStartMarker(podName, containerName))
-		defer writer.write(createStreamEndMarker(podName, containerName))
+	if options.Container != "" {
+		writer.write(createStreamStartMarker(source, options.Container))
+		defer writer.write(createStreamEndMarker(source, options.Container))
 	}
 
-	return readPodLogStream(bufio.NewReader(stream), podName, writer, sinceTime)
+	return readPodLogStream(bufio.NewReader(stream), source, writer, options.SinceTime)
 }
 
 func readPodLogStream(reader *bufio.Reader, podName string, writer *fileWriter, sinceTime *metav1.Time) (*metav1.Time, error) {
