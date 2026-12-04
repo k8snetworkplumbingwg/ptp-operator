@@ -125,3 +125,8 @@ if [ $? -ne 0 ]; then
     cleanup_ns
     exit 1
 fi
+
+if [[ -n "${PTP_LINK_DEBUG_DIR:-}" ]]; then
+    printf '%s\t%s\n' "$CONTAINER1" "$IF1_NAME" "$CONTAINER2" "$IF2_NAME" \
+        >>"$PTP_LINK_DEBUG_DIR/endpoints.tsv" || true
+fi
