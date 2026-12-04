@@ -172,7 +172,7 @@ run_quiet_with_log_dump_on_failure() {
   fi
 
   if [[ "$log_tag" == k8s-start && -n "${PTP_LINK_DEBUG_DIR:-}" ]]; then
-    cp "$log_file" "$PTP_LINK_DEBUG_DIR/k8s-start.log" || true
+    install -m 0644 "$log_file" "$PTP_LINK_DEBUG_DIR/k8s-start.log" || true
   fi
 
   if [[ "${rc}" -eq 0 ]]; then
