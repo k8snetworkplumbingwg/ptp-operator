@@ -34,7 +34,17 @@ export RUN_ON_VM_VERBOSE
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 export PTP_RUN_DIR="${REPO_ROOT}/.local-runs/$(date +%Y%m%d-%H%M%S)"
 mkdir -p "${PTP_RUN_DIR}"
+link_debug_pids=()
 cleanup_run_dir() {
+  local pid
+  for pid in "${link_debug_pids[@]}"; do
+    kill "$pid" 2>/dev/null || true
+    wait "$pid" 2>/dev/null || true
+  done
+  if [[ -n "${PTP_LINK_DEBUG_DIR:-}" ]]; then
+    snapshot_netdevsim_links after-tests || true
+    cp "$RUN_ON_VM_LOG" "$PTP_LINK_DEBUG_DIR/scenario.log" || true
+  fi
   if [[ "${KEEP_TMP}" == false ]]; then
     rm -rf "${PTP_RUN_DIR}"
   else
@@ -95,6 +105,43 @@ read_ptp_tool_images() {
   fi
 }
 
+snapshot_netdevsim_links() {
+  local phase="$1" endpoint node iface pid counter
+  dmesg --time-format iso 2>&1 | grep -Ei 'netdevsim|nsim|ens[1-7]f[01]|dmesg:' \
+    >"$PTP_LINK_DEBUG_DIR/kernel-$phase.log" || true
+  # Match the endpoints provisioned by configServers.sh.
+  local endpoints=(
+    worker:ens1f0 worker:ens1f1 worker:ens2f0 worker:ens2f1
+    worker2:ens3f0 worker2:ens3f1 worker2:ens4f0 worker2:ens4f1
+    worker3:ens5f0 worker3:ens6f0 worker3:ens7f0 worker3:ens7f1
+  )
+  for endpoint in "${endpoints[@]}"; do
+    node="kind-netdevsim-${endpoint%:*}"
+    iface="${endpoint#*:}"
+    {
+      date -Ins
+      if ! pid=$(podman inspect --format '{{.State.Pid}}' "$node") || [[ "$pid" == 0 ]]; then
+        echo "Could not find the network namespace for $node"
+        continue
+      fi
+      nsenter -t "$pid" -n ip -details -statistics link show dev "$iface" || true
+      for counter in carrier carrier_up_count carrier_down_count; do
+        printf '%s: ' "$counter"
+        nsenter -t "$pid" -n -m cat "/sys/class/net/$iface/$counter" || true
+      done
+
+      if [[ "$phase" == after-setup ]]; then
+        timeout 20m nsenter -t "$pid" -n stdbuf -oL ip -ts monitor link dev "$iface" \
+          >"$PTP_LINK_DEBUG_DIR/$iface-link-events.log" 2>&1 &
+        link_debug_pids+=("$!")
+        timeout 20m nsenter -t "$pid" -n tcpdump -p -l -nn -e -tttt -i "$iface" \
+          -c 1000 'ether proto 0x88b5' >"$PTP_LINK_DEBUG_DIR/$iface-discovery-frames.log" 2>&1 &
+        link_debug_pids+=("$!")
+      fi
+    } >"$PTP_LINK_DEBUG_DIR/$iface-$phase.log" 2>&1
+  done
+}
+
 # Run with stdout/stderr captured; no output on success, On failure, print the command log.
 # With RUN_ON_VM_VERBOSE=true, stream output live (already teed to RUN_ON_VM_LOG).
 run_quiet_with_log_dump_on_failure() {
@@ -120,6 +167,10 @@ run_quiet_with_log_dump_on_failure() {
     rc=0
   else
     rc=$?
+  fi
+
+  if [[ "$log_tag" == k8s-start && -n "${PTP_LINK_DEBUG_DIR:-}" ]]; then
+    cp "$log_file" "$PTP_LINK_DEBUG_DIR/k8s-start.log" || true
   fi
 
   if [[ "${rc}" -eq 0 ]]; then
@@ -413,7 +464,13 @@ if [[ "$RUN_PHASE" == "all" || "$RUN_PHASE" == "deploy" ]]; then
 
     step "Starting kind cluster"
     run_step_rows_begin "Building kind cluster..."
+    if [[ -n "${PTP_LINK_DEBUG_DIR:-}" ]]; then
+      mkdir -p "$PTP_LINK_DEBUG_DIR" || true
+    fi
     run_quiet_with_log_dump_on_failure "k8s-start" ./k8s-start.sh "$VM_IP"
+    if [[ -n "${PTP_LINK_DEBUG_DIR:-}" ]]; then
+      snapshot_netdevsim_links after-setup || true
+    fi
     run_step_row_done "Building kind cluster..."
     run_step_rows_end
 

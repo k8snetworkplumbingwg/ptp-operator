@@ -502,6 +502,9 @@ jobs:
           df -h
           CLEANUP
 
+      - name: Install Layer 2 capture tool
+        run: sudo apt-get install -y tcpdump || echo "::warning::tcpdump installation failed"
+
       - name: "Run scenario: ${{ matrix.mode }}"
         run: |
           sudo bash -l <<'DEPLOY'
@@ -516,6 +519,8 @@ jobs:
           export KIND_EXPERIMENTAL_PROVIDER=podman
           export ENABLE_CEPV2=true
           export PTP_AUTH_ENABLED=${{ matrix.auth }}
+          export PTP_LINK_DEBUG_DIR=/tmp/artifacts/netdevsim-link-debug
+          export PTP_LOG_LEVEL=trace
 
           VM_IP=$(hostname -I | awk '{print $1}')
           cd /root/ptp-operator/scripts
