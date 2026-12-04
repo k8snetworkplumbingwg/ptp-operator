@@ -43,6 +43,8 @@ cleanup_run_dir() {
   done
   if [[ -n "${PTP_LINK_DEBUG_DIR:-}" ]]; then
     snapshot_netdevsim_links after-tests || true
+    exec 1>&"$log_stdout" 2>&"$log_stderr" {log_stdout}>&- {log_stderr}>&-
+    wait "$log_tee_pid" || true
     cp "$RUN_ON_VM_LOG" "$PTP_LINK_DEBUG_DIR/scenario.log" || true
   fi
   if [[ "${KEEP_TMP}" == false ]]; then
@@ -51,11 +53,15 @@ cleanup_run_dir() {
     echo "Temp directory retained: ${PTP_RUN_DIR}"
   fi
 }
-trap cleanup_run_dir EXIT
 
 RUN_ON_VM_LOG="${PTP_RUN_DIR}/run-on-vm.log"
 : >"${RUN_ON_VM_LOG}"
+if [[ -n "${PTP_LINK_DEBUG_DIR:-}" ]]; then
+  exec {log_stdout}>&1 {log_stderr}>&2
+fi
 exec > >(tee -a "${RUN_ON_VM_LOG}") 2>&1
+log_tee_pid=$!
+trap cleanup_run_dir EXIT
 
 VM_IP=$1
 echo "run-on-vm: logging to ${RUN_ON_VM_LOG}"
