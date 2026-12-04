@@ -19,6 +19,7 @@ import (
 	"github.com/k8snetworkplumbingwg/ptp-operator/test/pkg"
 	"github.com/k8snetworkplumbingwg/ptp-operator/test/pkg/client"
 	testclient "github.com/k8snetworkplumbingwg/ptp-operator/test/pkg/client"
+	"github.com/k8snetworkplumbingwg/ptp-operator/test/pkg/logging"
 	"github.com/k8snetworkplumbingwg/ptp-operator/test/pkg/namespaces"
 	"github.com/k8snetworkplumbingwg/ptp-operator/test/pkg/pods"
 	"github.com/k8snetworkplumbingwg/ptp-operator/test/pkg/ptphelper"
@@ -237,6 +238,8 @@ func CreateConsumerAppWithSidecar(nodeNameFull string) (err error) {
 		return err
 	}
 
+	logging.CollectConsumerPodLogs(podInstance)
+
 	//wait for pod to be ready
 	err = pods.WaitForCondition(client.Client, podInstance, corev1.ContainersReady, corev1.ConditionTrue, 5*time.Minute)
 	if err != nil {
@@ -343,6 +346,8 @@ func CreateConsumerApp(nodeNameFull string) (err error) {
 	if err != nil {
 		return err
 	}
+
+	logging.CollectConsumerPodLogs(podInstance)
 
 	//wait for pod to be ready
 	err = pods.WaitForCondition(client.Client, podInstance, corev1.ContainersReady, corev1.ConditionTrue, 5*time.Minute)
@@ -606,13 +611,13 @@ func MonitorPodLogsRegex() (term chan bool, err error) {
 		Follow:    true,
 		TailLines: &count,
 	}
+	podLogRequest := testclient.Client.CoreV1().Pods(namespace).GetLogs(podName, &podLogOptions)
+	stream, err := podLogRequest.Stream(context.TODO())
+	if err != nil {
+		return nil, fmt.Errorf("could not retrieve log in ns=%s pod=%s: %w", namespace, podName, err)
+	}
 	term = make(chan bool)
 	go func() {
-		podLogRequest := testclient.Client.CoreV1().Pods(namespace).GetLogs(podName, &podLogOptions)
-		stream, err := podLogRequest.Stream(context.TODO())
-		if err != nil {
-			logrus.Errorf("could not retrieve log in ns=%s pod=%s, err=%s", namespace, podName, err)
-		}
 		defer stream.Close()
 		scanner := bufio.NewScanner(stream)
 		for scanner.Scan() {
