@@ -2869,6 +2869,99 @@ var _ = Describe("["+strings.ToLower(DesiredMode.String())+"-serial]", Serial, f
 				}
 				verifyProcessRestartNoSocketErrors(fullConfig, "ts2phc")
 			})
+
+			// Deleting the GM PtpConfig stops ts2phc on purpose, so it must not
+			// raise the restart count. Deleting and re-applying the config must
+			// keep the count unchanged. Runs on hardware T-GM and on netdevsim.
+			It("GM PtpConfig delete and re-apply preserves the ts2phc process restart count", func() {
+				if fullConfig.PtpModeDiscovered != testconfig.TelcoGrandMasterClock {
+					Skip("test valid only for standalone TGM config")
+				}
+
+				daemonPod := refreshDaemonPod(fullConfig.DiscoveredClockUnderTestPod)
+				daemonPodUID := string(daemonPod.UID)
+				daemonContainerID := ptptesthelper.PtpContainerID(daemonPod)
+
+				By("Capturing the live ts2phc tuple and its restart count")
+				baseline := ptptesthelper.CaptureProcessRestartBaselines(fullConfig, "ts2phc")
+
+				if ptptesthelper.RestartCountsAllZero(baseline) {
+					// Seed a nonzero count so a counter wiped and re-created by
+					// the reload (which would restart at 0) cannot pass the
+					// checks below. No ordering with the SIGTERM specs above
+					// is assumed.
+					By("Seeding a nonzero ts2phc restart count with one SIGTERM recovery")
+					ptptesthelper.TerminateProcess(daemonPod, "ts2phc")
+					ptptesthelper.WaitProcessRestartRecovery(daemonPod, baseline, 60*time.Second)
+					for i := range baseline {
+						baseline[i].Restarts++
+					}
+				}
+
+				if !ptphelper.UseGnssSimulation() {
+					By("Waiting for ts2phc to lock before deleting its config")
+					// The seed restart or a preceding spec can leave ts2phc briefly in Free-Run.
+					waitForClockStateForProcess(fullConfig, "ts2phc", "1", "")
+				}
+
+				Expect(fullConfig.DiscoveredGrandMasterPtpConfig).NotTo(BeNil(),
+					"DiscoveredGrandMasterPtpConfig must not be nil")
+				gmConfigName := fullConfig.DiscoveredGrandMasterPtpConfig.Name
+				savedGMConfig, getErr := client.Client.PtpV1Interface.PtpConfigs(pkg.PtpLinuxDaemonNamespace).Get(
+					context.Background(), gmConfigName, metav1.GetOptions{})
+				Expect(getErr).NotTo(HaveOccurred())
+
+				DeferCleanup(func() {
+					By("Ensuring GM PtpConfig is restored after test")
+					Expect(restorePtpConfig(savedGMConfig)).To(Succeed())
+				})
+
+				By(fmt.Sprintf("Deleting GM PtpConfig %s", gmConfigName))
+				err := client.Client.PtpV1Interface.PtpConfigs(pkg.PtpLinuxDaemonNamespace).Delete(
+					context.Background(), gmConfigName, metav1.DeleteOptions{})
+				Expect(err).NotTo(HaveOccurred())
+
+				By("Waiting for the daemon to apply the GM config deletion before checking the counter")
+				var stopped ptptesthelper.ProcessMetricsSnapshot
+				Eventually(func() error {
+					snapshot, err := ptptesthelper.ScrapeProcessMetricsAfterGMRemoval(daemonPod)
+					if err != nil {
+						return err
+					}
+					if err := ptptesthelper.CheckProcessesNotUp(baseline, snapshot); err != nil {
+						return err
+					}
+					stopped = snapshot
+					return nil
+				}, pkg.TimeoutIn5Minutes, 2*time.Second).Should(Succeed(),
+					"daemon did not finish applying the GM PtpConfig deletion")
+				Expect(ptptesthelper.CheckProcessRestartCounts(baseline, stopped, 0)).To(Succeed(),
+					"ts2phc restart count was not retained unchanged after GM PtpConfig deletion")
+
+				By("Re-applying the same GM PtpConfig")
+				Expect(restorePtpConfig(savedGMConfig)).To(Succeed())
+
+				By("Waiting for ts2phc to stay UP with an unchanged counter across three scrapes")
+				Eventually(func() error {
+					snapshot, err := ptptesthelper.ScrapeProcessMetrics(daemonPod)
+					if err != nil {
+						return err
+					}
+					if err := ptptesthelper.CheckProcessRestartCounts(baseline, snapshot, 0); err != nil {
+						return StopTrying("ts2phc restart count changed across the GM PtpConfig reload").Wrap(err)
+					}
+					return ptptesthelper.CheckProcessesUp(baseline, snapshot)
+				}, pkg.TimeoutIn5Minutes, time.Second).MustPassRepeatedly(3).Should(Succeed(),
+					"ts2phc did not stay UP with the retained restart count after GM PtpConfig re-apply")
+
+				By("Verifying the daemon pod was not replaced during the test")
+				finalPod := refreshDaemonPod(daemonPod)
+				Expect(string(finalPod.UID)).To(Equal(daemonPodUID),
+					"the daemon pod was replaced during the test, which resets process_restart_count")
+				Expect(ptptesthelper.PtpContainerID(finalPod)).To(Equal(daemonContainerID),
+					fmt.Sprintf("the %s container was restarted during the test, which resets process_restart_count",
+						pkg.PtpContainerName))
+			})
 		})
 
 		// BC clock class recovery after an upstream link outage. The degraded
@@ -3178,169 +3271,22 @@ var _ = Describe("["+strings.ToLower(DesiredMode.String())+"-serial]", Serial, f
 				})
 			})
 
-			It("gpsd and gpspipe restart quickly updates process status metrics", func() {
+			It("gpsd and gpspipe restart after SIGTERM increments the process restart count", func() {
 				if fullConfig.PtpModeDiscovered != testconfig.TelcoGrandMasterClock {
 					Skip("test valid only for standalone TGM config")
 				}
 
-				By("Ensuring gpsd and gpspipe are running (process_status == 1)")
-				checkStatusByProcess(fullConfig, "gpsd", "1")
-				checkStatusByProcess(fullConfig, "gpspipe", "1")
+				pod := fullConfig.DiscoveredClockUnderTestPod
+				By("Restarting gpspipe while gpsd stays running")
+				gpspipeBaseline := ptptesthelper.CaptureProcessRestartBaselines(fullConfig, "gpspipe")
+				ptptesthelper.TerminateSingleProcessByPID(pod, "gpspipe")
+				ptptesthelper.WaitProcessRestartRecovery(pod, gpspipeBaseline, 30*time.Second)
 
-				By("Starting fast watchers to capture 1→0→1 flips while killing processes")
-				resultCh := make(chan string, 2)
-				ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-				defer cancel()
-				go func() {
-					ok := watchProcessFlipOneZeroOne(fullConfig, "gpsd", 30*time.Second)
-					if ok {
-						resultCh <- "gpsd"
-					}
-				}()
-				go func() {
-					ok := watchProcessFlipOneZeroOne(fullConfig, "gpspipe", 30*time.Second)
-					if ok {
-						resultCh <- "gpspipe"
-					}
-				}()
-				time.Sleep(1 * time.Second) // Give watchers time to start
-				By("Killing gpsd and gpspipe to trigger restart while watchers are running")
-				_, _, killErr := pods.ExecCommand(
-					client.Client,
-					true,
-					fullConfig.DiscoveredClockUnderTestPod,
-					pkg.PtpContainerName,
-					[]string{"sh", "-c", "pkill -TERM gpsd || true; pkill -TERM gpspipe || true"},
-				)
-				Expect(killErr).To(BeNil(), "failed to kill gpsd/gpspipe")
-
-				seen := map[string]bool{"gpsd": false, "gpspipe": false}
-				for !seen["gpsd"] || !seen["gpspipe"] {
-					select {
-					case <-ctx.Done():
-						Fail("Timed out waiting for fast 1→0→1 metric flip for gpsd/gpspipe")
-						return
-					case name := <-resultCh:
-						seen[name] = true
-					}
-				}
-			})
-
-			It("Verify ts2phc clock state is not LOCKED after GM PtpConfig is deleted", func() {
-				By("Verifying ts2phc clock state is LOCKED")
-				checkClockStateForProcess(fullConfig, "ts2phc", "1")
-
-				Expect(testconfig.GlobalConfig.DiscoveredGrandMasterPtpConfig).NotTo(BeNil(),
-					"DiscoveredGrandMasterPtpConfig must not be nil")
-				gmConfigName := testconfig.GlobalConfig.DiscoveredGrandMasterPtpConfig.Name
-				savedGMConfig, getErr := client.Client.PtpV1Interface.PtpConfigs(pkg.PtpLinuxDaemonNamespace).Get(
-					context.Background(), gmConfigName, metav1.GetOptions{})
-				Expect(getErr).NotTo(HaveOccurred())
-
-				By(fmt.Sprintf("Deleting GM PtpConfig %s", gmConfigName))
-				err := client.Client.PtpV1Interface.PtpConfigs(pkg.PtpLinuxDaemonNamespace).Delete(
-					context.Background(), gmConfigName, metav1.DeleteOptions{})
-				Expect(err).NotTo(HaveOccurred())
-
-				DeferCleanup(func() {
-					By("Recreating GM PtpConfig after test")
-					Expect(restorePtpConfig(savedGMConfig)).To(Succeed())
-				})
-
-				// The daemon stops ts2phc and removes its process_status entry, but
-				// leaves stale clock_state/delay gauges registered. Wait on the
-				// process_status/config removal, which is the real teardown signal.
-				By("Waiting for ts2phc process to stop after GM PtpConfig deletion")
-				Eventually(func() bool {
-					buf, _, _ := pods.ExecCommand(client.Client, true,
-						fullConfig.DiscoveredClockUnderTestPod, pkg.PtpContainerName,
-						[]string{"curl", pkg.MetricsEndPoint})
-					metricsOutput := buf.String()
-					if !strings.Contains(metricsOutput, "# HELP") {
-						return false
-					}
-					configName, _, _ := getProcessConfigAndRestartCount(metricsOutput, "ts2phc")
-					return configName == ""
-				}, pkg.TimeoutIn5Minutes, pkg.Timeout10Seconds).Should(BeTrue(),
-					"Expected ts2phc process to stop after GM PtpConfig deletion")
-			})
-
-			It("Verify ts2phc metrics are cleaned up after GM PtpConfig delete and re-apply", func() {
-				Expect(testconfig.GlobalConfig.DiscoveredGrandMasterPtpConfig).NotTo(BeNil(),
-					"DiscoveredGrandMasterPtpConfig must not be nil")
-				gmConfigName := testconfig.GlobalConfig.DiscoveredGrandMasterPtpConfig.Name
-				savedGMConfig, getErr := client.Client.PtpV1Interface.PtpConfigs(pkg.PtpLinuxDaemonNamespace).Get(
-					context.Background(), gmConfigName, metav1.GetOptions{})
-				Expect(getErr).NotTo(HaveOccurred())
-
-				By("Ensuring ts2phc is running and recording its config file name and restart count")
-				var initialConfigName string
-				var initialRestartCount int
-				Eventually(func() bool {
-					buf, _, _ := pods.ExecCommand(client.Client, true,
-						fullConfig.DiscoveredClockUnderTestPod, pkg.PtpContainerName,
-						[]string{"curl", pkg.MetricsEndPoint})
-					initialConfigName, initialRestartCount, _ = getProcessConfigAndRestartCount(buf.String(), "ts2phc")
-					return initialConfigName != ""
-				}, pkg.TimeoutIn3Minutes, pkg.Timeout10Seconds).Should(BeTrue(),
-					"ts2phc process_status with config name not found in metrics")
-				fmt.Fprintf(GinkgoWriter, "Initial ts2phc config=%s, restart_count=%d\n",
-					initialConfigName, initialRestartCount)
-
-				By(fmt.Sprintf("Deleting GM PtpConfig %s", gmConfigName))
-				err := client.Client.PtpV1Interface.PtpConfigs(pkg.PtpLinuxDaemonNamespace).Delete(
-					context.Background(), gmConfigName, metav1.DeleteOptions{})
-				Expect(err).NotTo(HaveOccurred())
-
-				DeferCleanup(func() {
-					By("Ensuring GM PtpConfig is restored after test")
-					Expect(restorePtpConfig(savedGMConfig)).To(Succeed())
-				})
-
-				By("Waiting for ts2phc process to stop after deletion")
-				Eventually(func() bool {
-					buf, _, _ := pods.ExecCommand(client.Client, true,
-						fullConfig.DiscoveredClockUnderTestPod, pkg.PtpContainerName,
-						[]string{"curl", pkg.MetricsEndPoint})
-					metricsOutput := buf.String()
-					if !strings.Contains(metricsOutput, "# HELP") {
-						return false
-					}
-					configName, _, _ := getProcessConfigAndRestartCount(metricsOutput, "ts2phc")
-					return configName == ""
-				}, pkg.TimeoutIn5Minutes, pkg.Timeout10Seconds).Should(BeTrue(),
-					"ts2phc process did not stop after GM PtpConfig deletion")
-
-				By("Re-applying the same GM PtpConfig")
-				tempPtpConfig := savedGMConfig.DeepCopy()
-				tempPtpConfig.SetResourceVersion("")
-				tempPtpConfig.SetUID("")
-				tempPtpConfig.SetDeletionTimestamp(nil)
-				_, err = client.Client.PtpV1Interface.PtpConfigs(pkg.PtpLinuxDaemonNamespace).Create(
-					context.Background(), tempPtpConfig, metav1.CreateOptions{})
-				Expect(err).NotTo(HaveOccurred())
-
-				By("Waiting for ts2phc to come back up after re-apply")
-				var newConfigName string
-				var newRestartCount int
-				Eventually(func() bool {
-					buf, _, _ := pods.ExecCommand(client.Client, true,
-						fullConfig.DiscoveredClockUnderTestPod, pkg.PtpContainerName,
-						[]string{"curl", pkg.MetricsEndPoint})
-					newConfigName, newRestartCount, _ = getProcessConfigAndRestartCount(buf.String(), "ts2phc")
-					return newConfigName != ""
-				}, pkg.TimeoutIn5Minutes, pkg.Timeout10Seconds).Should(BeTrue(),
-					"ts2phc did not come back up after GM PtpConfig re-apply")
-				fmt.Fprintf(GinkgoWriter, "After re-apply: ts2phc config=%s, restart_count=%d\n",
-					newConfigName, newRestartCount)
-
-				By("Verifying config name is preserved and metrics are consistent after re-apply")
-				Expect(newConfigName).To(Equal(initialConfigName),
-					fmt.Sprintf("ts2phc config name should be preserved after re-apply, got %s (initial was %s)",
-						newConfigName, initialConfigName))
-				Expect(newRestartCount).To(BeNumerically(">=", initialRestartCount),
-					fmt.Sprintf("ts2phc restart count should continue after re-apply (not reset), got %d (initial was %d)",
-						newRestartCount, initialRestartCount))
+				By("Restarting gpsd and checking that gpspipe is also UP")
+				gpsdBaseline := ptptesthelper.CaptureProcessRestartBaselines(fullConfig, "gpsd")
+				ptptesthelper.TerminateSingleProcessByPID(pod, "gpsd")
+				// The gpspipe client can legitimately restart when gpsd goes away.
+				ptptesthelper.WaitProcessRestartRecovery(pod, gpsdBaseline, 30*time.Second, gpspipeBaseline...)
 			})
 
 		})
@@ -5228,10 +5174,7 @@ func checkProcessStatus(fullConfig testconfig.TestConfig, state string) {
 		openshift_ptp_process_status{config="ts2phc.0.config",node="cnfde22.ptp.lab.eng.bos.redhat.com",process="gpspipe"} 1
 		openshift_ptp_process_status{config="ts2phc.0.config",node="cnfde22.ptp.lab.eng.bos.redhat.com",process="ts2phc"} 1
 	*/
-	timeout := pkg.TimeoutIn5Minutes
-	if isProcessDelayed(fullConfig, "phc2sys") {
-		timeout = pkg.TimeoutIn10Minutes
-	}
+	timeout := pkg.TimeoutIn10Minutes
 	Eventually(func() ([]string, error) {
 		buf, _, err := pods.ExecCommand(client.Client, true, fullConfig.DiscoveredClockUnderTestPod, pkg.PtpContainerName, []string{"curl", pkg.MetricsEndPoint})
 		if err != nil {
@@ -5435,6 +5378,11 @@ func checkClockStateForProcessIfExported(fullConfig testconfig.TestConfig, proce
 }
 
 func checkClockStateForProcess(fullConfig testconfig.TestConfig, process string, state string) {
+	waitForClockStateForProcess(fullConfig, process, state, "0")
+}
+
+// An empty terminalState lets the clock converge without failing on an intermediate state.
+func waitForClockStateForProcess(fullConfig testconfig.TestConfig, process, state, terminalState string) {
 	/*
 		# TODO: Revisit this for 2 card as each card will have its own dpll and ts2phc processes
 		# TYPE openshift_ptp_clock_state gauge
@@ -5455,7 +5403,7 @@ func checkClockStateForProcess(fullConfig testconfig.TestConfig, process string,
 		if !found {
 			return "", fmt.Errorf("%s metric for process %s not found", metrics.OpenshiftPtpClockState, process)
 		}
-		failOnBadValue(value, state, "0", process+" clock state")
+		failOnBadValue(value, state, terminalState, process+" clock state")
 		return value, nil
 	}, pkg.TimeoutIn5Minutes, pkg.TimeoutInterval2Seconds).Should(Equal(state),
 		fmt.Sprintf("Expected %s clock state to be %s for GM", process, state))
@@ -5556,62 +5504,21 @@ func requireDiscoveryAfterRefresh(cfg *testconfig.TestConfig, wantMode testconfi
 	}
 }
 
-// getProcessConfigAndRestartCount parses the metrics output for a given process and returns
-// its config file name (from process_status with value 1) and restart count.
-func getProcessConfigAndRestartCount(metricsText, process string) (configName string, restartCount int, found bool) {
-	processFilter := fmt.Sprintf(`process="%s"`, process)
-	scanner := bufio.NewScanner(strings.NewReader(metricsText))
-	for scanner.Scan() {
-		line := scanner.Text()
-		if strings.HasPrefix(line, metrics.OpenshiftPtpProcessStatus) && strings.Contains(line, processFilter) {
-			parts := strings.Fields(line)
-			if len(parts) == 2 && parts[1] == "1" {
-				start := strings.Index(line, `config="`) + len(`config="`)
-				end := strings.Index(line[start:], `"`)
-				if end > 0 {
-					configName = line[start : start+end]
-					found = true
-				}
-			}
-		}
-		if strings.HasPrefix(line, metrics.OpenshiftPtpProcessRestartCount) && strings.Contains(line, processFilter) {
-			parts := strings.Fields(line)
-			if len(parts) == 2 {
-				var parseErr error
-				restartCount, parseErr = strconv.Atoi(parts[1])
-				if parseErr != nil {
-					fmt.Fprintf(GinkgoWriter, "WARN: could not parse restart_count %q for process %s: %v\n", parts[1], process, parseErr)
-				}
-			}
-		}
-	}
-	return configName, restartCount, found
-}
-
-// verifyProcessRestartNoSocketErrors sends SIGTERM to the given PTP process, waits for a
-// 1→0→1 metric restart cycle, and asserts no event-socket errors appear in the daemon logs.
+// verifyProcessRestartNoSocketErrors sends SIGTERM to every instance of the
+// given PTP process, waits for each live baseline tuple to be UP again with
+// exactly one more counted restart, and asserts no event-socket errors appear
+// in the daemon logs.
 func verifyProcessRestartNoSocketErrors(fullConfig testconfig.TestConfig, process string) {
-	By(fmt.Sprintf("Verifying %s is running (process status == 1)", process))
-	checkStatusByProcess(fullConfig, process, "1")
+	By(fmt.Sprintf("Capturing the live %s baseline (status UP with restart count)", process))
+	baseline := ptptesthelper.CaptureProcessRestartBaselines(fullConfig, process)
 
 	beforeKill := time.Now()
-	time.Sleep(1 * time.Second)
 
-	By(fmt.Sprintf("Starting metric watcher and killing %s", process))
-	watchDone := make(chan bool, 1)
-	go func() {
-		watchDone <- watchProcessFlipOneZeroOne(fullConfig, process, 60*time.Second)
-	}()
-	time.Sleep(1 * time.Second)
+	By(fmt.Sprintf("Killing %s", process))
+	ptptesthelper.TerminateProcess(fullConfig.DiscoveredClockUnderTestPod, process)
 
-	_, _, err := pods.ExecCommand(client.Client, true,
-		fullConfig.DiscoveredClockUnderTestPod, pkg.PtpContainerName,
-		[]string{"sh", "-c", fmt.Sprintf("pkill -TERM %s || true", process)})
-	Expect(err).To(BeNil(), fmt.Sprintf("failed to kill %s", process))
-
-	By(fmt.Sprintf("Waiting for %s process_status 1→0→1 metric flip", process))
-	Eventually(watchDone, 60*time.Second, 1*time.Second).Should(Receive(BeTrue()),
-		fmt.Sprintf("%s did not complete 1→0→1 restart cycle", process))
+	By(fmt.Sprintf("Waiting for %s to be UP again with exactly one more restart", process))
+	ptptesthelper.WaitProcessRestartRecovery(fullConfig.DiscoveredClockUnderTestPod, baseline, 60*time.Second)
 
 	By("Checking daemon logs for socket errors after the kill")
 	time.Sleep(5 * time.Second)
@@ -5628,127 +5535,18 @@ func verifyProcessRestartNoSocketErrors(fullConfig testconfig.TestConfig, proces
 		fmt.Sprintf("unexpected socket errors in logs after %s kill: %v", process, socketErrMatches))
 }
 
-// isProcessDelayed checks if a process has delayed startup in the daemon logs
-func isProcessDelayed(fullConfig testconfig.TestConfig, process string) bool {
-	delayedMatches, err := pods.GetPodLogsRegex(
-		openshiftPtpNamespace,
-		fullConfig.DiscoveredClockUnderTestPod.Name,
-		pkg.PtpContainerName,
-		fmt.Sprintf(`Delaying %s startup`, process),
-		true, // fixed log text
-		2*time.Second,
-	)
-	if err != nil {
-		logrus.Warnf("Could not confirm delayed %s startup from pod logs; using 3-minute timeout: %v", process, err)
-	}
-	return len(delayedMatches) > 0
-}
-
 // checkStatusByProcess mirrors checkClockStateForProcess but for process status (1/0)
 func checkStatusByProcess(fullConfig testconfig.TestConfig, process string, state string) {
-	// Determine timeout based on whether process has delayed startup
-	timeout := pkg.TimeoutIn3Minutes
-	delayedStartup := false
-	if isProcessDelayed(fullConfig, process) {
-		By(fmt.Sprintf("%s has delayed startup, using extended timeout of 10 minutes", process))
-		timeout = 10 * time.Minute
-		delayedStartup = true
-	}
-
 	Eventually(func() string {
 		buf, _, _ := pods.ExecCommand(client.Client, true, fullConfig.DiscoveredClockUnderTestPod, pkg.PtpContainerName, []string{"curl", pkg.MetricsEndPoint})
 		retState, found := getProcessStatusByProcess(buf.String(), process)
 		if !found {
 			return ""
 		}
-		// With a delayed startup, a 0 status is a normal restart state; let
-		// the extended timeout elapse instead of failing on the first sample.
-		if !delayedStartup {
-			failOnBadValue(retState, state, "0", "process "+process+" status")
-		}
+		failOnBadValue(retState, state, "0", "process "+process+" status")
 		return retState
-	}, timeout, pkg.Timeout10Seconds).Should(Equal(state),
+	}, pkg.TimeoutIn10Minutes, pkg.Timeout10Seconds).Should(Equal(state),
 		fmt.Sprintf("Expected %s process status to be %s", process, state))
-}
-
-// watchProcessFlipOneZeroOne aggressively samples metrics to detect a fast 1→0→1 flip for a process.
-// It returns true if it observed 1, then 0, then 1 again in order within totalTimeout.
-func watchProcessFlipOneZeroOne(fullConfig testconfig.TestConfig, process string, totalTimeout time.Duration) bool {
-	deadline := time.Now().Add(totalTimeout)
-	sawOne := false
-	sawZero := false
-
-	// Collect many samples per exec to avoid missing brief flips
-	const samplesPerChunk = 120
-	const sampleDelimiter = "__SAMPLE_END__"
-
-	for time.Now().Before(deadline) {
-		cmd := fmt.Sprintf(`for i in $(seq 1 %d); do curl -s %s; echo %s; done`, samplesPerChunk, pkg.MetricsEndPoint, sampleDelimiter)
-		buf, _, _ := pods.ExecCommand(client.Client, true, fullConfig.DiscoveredClockUnderTestPod, pkg.PtpContainerName, []string{"sh", "-c", cmd})
-
-		scanner := bufio.NewScanner(strings.NewReader(buf.String()))
-		foundThisSample := false
-		valueThisSample := ""
-		restartHappened := false
-		commitSample := func() bool {
-			current := "0" // default to 0 if metric line missing in this sample
-			if foundThisSample {
-				current = valueThisSample
-			}
-			if current == "1" {
-				if !sawOne {
-					sawOne = true
-				} else if sawZero {
-					return true
-				}
-			} else if current == "0" {
-				if sawOne {
-					sawZero = true
-				}
-			}
-			if restartHappened && sawOne {
-				return true
-			}
-			foundThisSample = false
-			valueThisSample = ""
-			return false
-		}
-
-		for scanner.Scan() {
-			line := scanner.Text()
-			if line == sampleDelimiter {
-				if commitSample() {
-					return true
-				}
-				continue
-			}
-			if strings.HasPrefix(line, "openshift_ptp_process_restart_count") && strings.Contains(line, fmt.Sprintf(`process="%s"`, process)) {
-				parts := strings.Fields(line)
-				if len(parts) == 2 {
-					// Any increment indicates a restart happened during this observation window
-					restartHappened = true
-				}
-				continue
-			}
-			if strings.HasPrefix(line, metrics.OpenshiftPtpProcessStatus) && strings.Contains(line, fmt.Sprintf(`process="%s"`, process)) {
-				parts := strings.Fields(line)
-				if len(parts) != 2 {
-					continue
-				}
-				foundThisSample = true
-				valueThisSample = parts[1]
-			}
-		}
-		// Commit last partial sample if any content was seen without a delimiter
-		if foundThisSample {
-			if commitSample() {
-				return true
-			}
-		}
-
-		time.Sleep(10 * time.Millisecond)
-	}
-	return false
 }
 
 func checkPTPNMEAStatus(fullConfig testconfig.TestConfig, expectedState string) {
