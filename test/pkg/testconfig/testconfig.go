@@ -809,7 +809,7 @@ func createPtpConfigurations(ctx context.Context) error {
 	mode := GlobalConfig.PtpModeDesired
 	isExternalMaster := ptphelper.IsExternalGM()
 	if mode != Discovery && mode != None {
-		_, err := l2lib.DiscoverL2ConnectivityUntil(ctx, true, false, useContainerCmds, getL2DiscoveryImage(),
+		_, err := l2lib.GlobalL2DiscoveryConfig.GetL2DiscoveryConfigUntil(ctx, true, false, useContainerCmds, getL2DiscoveryImage(),
 			func(config l2lib.L2Info) bool {
 				solveDiscoveredTopology(config)
 				return requestedTopologyFound(mode, isExternalMaster, GlobalConfig.FoundSolutions)

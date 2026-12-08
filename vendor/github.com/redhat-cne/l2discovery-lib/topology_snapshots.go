@@ -4,35 +4,15 @@ import (
 	"context"
 	"fmt"
 	"maps"
-	"os"
 	"time"
 
 	"github.com/redhat-cne/l2discovery-lib/pkg/l2client"
-	daemonsets "github.com/redhat-cne/privileged-daemonset"
 	"github.com/sirupsen/logrus"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
-// DiscoverL2ConnectivityUntil keeps discovery running while accept
-// evaluates topology snapshots. Each snapshot belongs to the caller.
-func DiscoverL2ConnectivityUntil(ctx context.Context, ptpInterfacesOnly, allIFs, useContainerCmds bool, image string, accept func(L2Info) bool) (L2Info, error) {
-	mode := StringToL2Mode(os.Getenv("L2_DAEMONSET"))
-	var pods *corev1.PodList
-	var err error
-	if mode == Managed {
-		defer func() {
-			if err := daemonsets.DeleteNamespaceIfPresent(L2DiscoveryNsName); err != nil {
-				logrus.Warnf("Could not delete the discovery namespace: %v", err)
-			}
-		}()
-		pods, err = createDiscoveryDaemonSet(allIFs, useContainerCmds, image)
-	} else {
-		pods, err = listDiscoveryPods(ctx)
-	}
-	if err != nil {
-		return nil, err
-	}
+func retryTopologySnapshots(ctx context.Context, pods *corev1.PodList, mode L2DaemonsetMode, ptpInterfacesOnly bool, accept func(L2Info) bool) (L2Info, error) {
 	expected := make(map[string]bool, len(pods.Items))
 	for _, pod := range pods.Items {
 		if pod.Spec.NodeName != "" && pod.DeletionTimestamp == nil {

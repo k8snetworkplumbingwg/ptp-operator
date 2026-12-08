@@ -317,7 +317,7 @@ github.com/prometheus/procfs/internal/util
 # github.com/redhat-cne/channel-pubsub v0.0.8
 ## explicit; go 1.19
 github.com/redhat-cne/channel-pubsub
-# github.com/redhat-cne/l2discovery-lib v0.1.4 => github.com/nocturnalastro/l2discovery-lib v0.0.0-20261208003343-aedb6995ba4a
+# github.com/redhat-cne/l2discovery-lib v0.1.4 => github.com/nocturnalastro/l2discovery-lib v0.0.0-20261208003707-8c8b358c5989
 ## explicit; go 1.25.0
 github.com/redhat-cne/l2discovery-lib
 github.com/redhat-cne/l2discovery-lib/exports
@@ -1332,4 +1332,4 @@ sigs.k8s.io/structured-merge-diff/v6/value
 sigs.k8s.io/yaml
 # github.com/openshift/api => github.com/openshift/api v0.0.0-20260805215214-cfb63858e9d7
 # github.com/openshift/client-go => github.com/openshift/client-go v0.0.0-20260108185524-48f4ccfc4e13
-# github.com/redhat-cne/l2discovery-lib => github.com/nocturnalastro/l2discovery-lib v0.0.0-20261208003343-aedb6995ba4a
+# github.com/redhat-cne/l2discovery-lib => github.com/nocturnalastro/l2discovery-lib v0.0.0-20261208003707-8c8b358c5989
