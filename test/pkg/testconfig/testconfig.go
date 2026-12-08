@@ -808,8 +808,7 @@ func createPtpConfigurations(ctx context.Context) error {
 
 	mode := GlobalConfig.PtpModeDesired
 	isExternalMaster := ptphelper.IsExternalGM()
-	managed := l2lib.StringToL2Mode(os.Getenv("L2_DAEMONSET")) == l2lib.Managed
-	if mode != Discovery && mode != None && managed {
+	if mode != Discovery && mode != None {
 		_, err := l2lib.DiscoverL2ConnectivityUntil(ctx, true, false, useContainerCmds, getL2DiscoveryImage(),
 			func(config l2lib.L2Info) bool {
 				solveDiscoveredTopology(config)
