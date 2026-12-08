@@ -3,30 +3,17 @@ package l2lib
 import (
 	"context"
 	"fmt"
-	"maps"
-	"os"
-	"time"
 
 	"github.com/redhat-cne/l2discovery-lib/pkg/l2client"
-	"github.com/sirupsen/logrus"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
-func topologyRetryTimeout() (time.Duration, error) {
-	const env = "L2_DISCOVERY_TOPOLOGY_TIMEOUT"
-	value, set := os.LookupEnv(env)
-	if !set {
-		return time.Minute, nil
+func discoverySnapshotReader(ctx context.Context, mode L2DaemonsetMode, ptpInterfacesOnly bool) (func(context.Context) (L2Info, error), error) {
+	pods, err := listDiscoveryPods(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("could not get l2 discovery pods: %w", err)
 	}
-	timeout, err := time.ParseDuration(value)
-	if err != nil || timeout <= 0 {
-		return 0, fmt.Errorf("%s must be a positive Go duration, got %q", env, value)
-	}
-	return timeout, nil
-}
-
-func retryTopologySnapshots(ctx context.Context, pods *corev1.PodList, mode L2DaemonsetMode, ptpInterfacesOnly bool, accept func(L2Info) bool) (L2Info, error) {
 	expected := make(map[string]bool, len(pods.Items))
 	for _, pod := range pods.Items {
 		if pod.Spec.NodeName != "" && pod.DeletionTimestamp == nil {
@@ -36,39 +23,18 @@ func retryTopologySnapshots(ctx context.Context, pods *corev1.PodList, mode L2Da
 	if len(expected) == 0 {
 		return nil, fmt.Errorf("no discovery pods scheduled")
 	}
-
-	timeout, err := topologyRetryTimeout()
-	if err != nil {
-		return nil, err
-	}
-	ctx, cancel := context.WithTimeout(ctx, timeout)
-	snapshots := make(chan map[string]string, 1)
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		collectTopologyReports(ctx, expected, snapshots)
-	}()
-	defer func() {
-		cancel()
-		<-done
-	}()
-
-	for {
-		select {
-		case <-ctx.Done():
-			return nil, fmt.Errorf("requested topology did not appear in discovery reports: %w", ctx.Err())
-		case reports := <-snapshots:
-			config, err := topologyFromReports(reports, ptpInterfacesOnly)
-			if err != nil {
-				logrus.Warnf("Could not build topology from discovery reports: %v", err)
-				continue
-			}
-			config.L2DsMode = mode
-			if accept(config) {
-				return config, nil
-			}
+	return func(ctx context.Context) (L2Info, error) {
+		reports, err := readTopologyReports(ctx, expected)
+		if err != nil {
+			return nil, err
 		}
-	}
+		config, err := topologyFromReports(reports, ptpInterfacesOnly)
+		if err != nil {
+			return nil, err
+		}
+		config.L2DsMode = mode
+		return config, nil
+	}, nil
 }
 
 func topologyFromReports(reports map[string]string, ptpInterfacesOnly bool) (*L2DiscoveryConfig, error) {
@@ -82,31 +48,6 @@ func topologyFromReports(reports map[string]string, ptpInterfacesOnly bool) (*L2
 		return nil, err
 	}
 	return config, nil
-}
-
-func collectTopologyReports(ctx context.Context, expected map[string]bool, snapshots chan map[string]string) {
-	ticker := time.NewTicker(5 * time.Second)
-	defer ticker.Stop()
-	var last map[string]string
-	for ctx.Err() == nil {
-		reports, err := readTopologyReports(ctx, expected)
-		if err != nil {
-			logrus.Debugf("Could not refresh discovery reports: %v", err)
-		} else if !maps.Equal(last, reports) {
-			last = reports
-			// A solver that is already running can skip directly to the newest snapshot.
-			select {
-			case <-snapshots:
-			default:
-			}
-			snapshots <- reports
-		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-		}
-	}
 }
 
 func readTopologyReports(ctx context.Context, expected map[string]bool) (map[string]string, error) {
