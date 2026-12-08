@@ -1567,7 +1567,7 @@ func l2PtpIfPCIIndicatesIntegratedGnss(p *l2exports.PtpIf) bool {
 
 // NormalizeL2IntegratedGnssNICsForTelcoGM patches L2 PtpIf PCI Subsystem so the graph solver's StepIsWPCNic
 // matches integrated-GNSS NICs (GNRD) the same as E810 Westport Channel WPC.
-func NormalizeL2IntegratedGnssNICsForTelcoGM() {
+func NormalizeL2IntegratedGnssNICsForTelcoGM(config l2lib.L2Info) {
 	const tag = solver.WPCNICSubsystemID + " (integrated GNSS)"
 	patch := func(p *l2exports.PtpIf) {
 		if p == nil {
@@ -1583,10 +1583,10 @@ func NormalizeL2IntegratedGnssNICsForTelcoGM() {
 		logrus.Infof("L2 Telco GM: normalized integrated GNSS PCI identity for interface %s (%s)",
 			p.InterfaceName, p.IfPci.Description)
 	}
-	for _, p := range l2lib.GlobalL2DiscoveryConfig.PtpIfList {
+	for _, p := range config.GetPtpIfList() {
 		patch(p)
 	}
-	for _, p := range l2lib.GlobalL2DiscoveryConfig.PtpIfListUnfiltered {
+	for _, p := range config.GetPtpIfListUnfiltered() {
 		patch(p)
 	}
 }
@@ -1603,7 +1603,7 @@ func envOrDefault(key, fallback string) string {
 // (StepIsWPCNic / StepHasGNSSDevice) on netdevsim CI where real E810 PCI identity
 // is absent. Always applied when simulation is configured — including when L2 already
 // reports WPC — so GnssDevice is filled for InterfacesByPHCAndPins.
-func ApplyIntegratedGnssSimWPCPCIOverlay() {
+func ApplyIntegratedGnssSimWPCPCIOverlay(config l2lib.L2Info) {
 	list := strings.TrimSpace(os.Getenv("GNSS_SIM_WPC_IFACES"))
 	if list == "" {
 		list = envOrDefault("GNSS_SIM_IFACE1", "ens1f0") + "," + envOrDefault("GNSS_SIM_IFACE2", "ens1f1")
@@ -1639,10 +1639,10 @@ func ApplyIntegratedGnssSimWPCPCIOverlay() {
 			p.IfPTPCaps.GnssDevice = gnssDev
 		}
 	}
-	for _, p := range l2lib.GlobalL2DiscoveryConfig.PtpIfList {
+	for _, p := range config.GetPtpIfList() {
 		patch(p)
 	}
-	for _, p := range l2lib.GlobalL2DiscoveryConfig.PtpIfListUnfiltered {
+	for _, p := range config.GetPtpIfListUnfiltered() {
 		patch(p)
 	}
 	logrus.Infof("Applied L2 WPC PCI overlay for netdevsim Telco GM: interfaces %v gnss=%s", want, gnssDev)

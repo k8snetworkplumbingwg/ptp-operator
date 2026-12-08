@@ -806,11 +806,54 @@ func createPtpConfigurations(ctx context.Context) error {
 		return fmt.Errorf("waiting for %s namespace: %w", pkg.L2DiscoveryNamespace, err)
 	}
 
-	// Collect L2 info
-	config, err := l2lib.GlobalL2DiscoveryConfig.GetL2DiscoveryConfig(true, false, useContainerCmds, getL2DiscoveryImage())
-	if err != nil {
-		return fmt.Errorf("getting L2 discovery info failed with err=%s", err)
+	mode := GlobalConfig.PtpModeDesired
+	isExternalMaster := ptphelper.IsExternalGM()
+	managed := l2lib.StringToL2Mode(os.Getenv("L2_DAEMONSET")) == l2lib.Managed
+	if mode != Discovery && mode != None && managed {
+		_, err := l2lib.DiscoverL2ConnectivityUntil(ctx, true, false, useContainerCmds, getL2DiscoveryImage(),
+			func(config l2lib.L2Info) bool {
+				solveDiscoveredTopology(config)
+				return requestedTopologyFound(mode, isExternalMaster, GlobalConfig.FoundSolutions)
+			})
+		if err != nil {
+			return fmt.Errorf("discovering %s topology: %w", mode, err)
+		}
+	} else {
+		config, err := l2lib.GlobalL2DiscoveryConfig.GetL2DiscoveryConfig(true, false, useContainerCmds, getL2DiscoveryImage())
+		if err != nil {
+			return fmt.Errorf("getting L2 discovery info: %w", err)
+		}
+		solveDiscoveredTopology(config)
 	}
+	switch mode {
+	case Discovery:
+		return nil
+	case None:
+		logrus.Errorf("error creating ptpconfig Discovery, None not supported")
+	case OrdinaryClock:
+		return PtpConfigOC(isExternalMaster)
+	case DualFollowerClock:
+		return PtpConfigDualFollower(isExternalMaster)
+	case BoundaryClock:
+		return PtpConfigBC(isExternalMaster)
+	case DualNICBoundaryClock:
+		return PtpConfigDualNicBC(isExternalMaster, false)
+	case DualNICBoundaryClockHA:
+		return PtpConfigDualNicBC(isExternalMaster, true)
+	case TelcoGrandMasterClock:
+		isExternalMaster = false // WPC GM is the only GM under test
+		return PtpConfigTelcoGM(isExternalMaster)
+	case TelcoBoundaryClock:
+		return PtpConfigTelcoBC(isExternalMaster)
+	case TelcoGMOC:
+		return PtpConfigTGMOC()
+	case TelcoGMBC:
+		return PtpConfigTGMBC()
+	}
+	return nil
+}
+
+func solveDiscoveredTopology(config l2lib.L2Info) {
 	logrus.Tracef("L2DiscoveryConfig: %s\n", config)
 	logrus.Tracef("L2 ifListFiltered=%+v, ifListUnfiltered=%+v", config.GetPtpIfList(), config.GetPtpIfListUnfiltered())
 	GlobalConfig.L2Config = config
@@ -820,9 +863,9 @@ func createPtpConfigurations(ctx context.Context) error {
 	// Simulation: skip that rewrite; the sim overlay supplies virtual topology + GnssDevice.
 	if isTelcoGMMode(GlobalConfig.PtpModeDesired) {
 		if ptphelper.IsGnssSimConfigured() {
-			ptphelper.ApplyIntegratedGnssSimWPCPCIOverlay()
+			ptphelper.ApplyIntegratedGnssSimWPCPCIOverlay(config)
 		} else {
-			ptphelper.NormalizeL2IntegratedGnssNICsForTelcoGM()
+			ptphelper.NormalizeL2IntegratedGnssNICsForTelcoGM(config)
 		}
 	}
 
@@ -844,35 +887,45 @@ func createPtpConfigurations(ctx context.Context) error {
 		}
 		initAndSolveProblems()
 
-		if len(data.solutions) == 0 {
-			return fmt.Errorf("could not find a solution")
-		}
-		isExternalMaster := ptphelper.IsExternalGM()
-		switch GlobalConfig.PtpModeDesired {
-		case Discovery, None:
-			logrus.Errorf("error creating ptpconfig Discovery, None not supported")
-		case OrdinaryClock:
-			return PtpConfigOC(isExternalMaster)
-		case DualFollowerClock:
-			return PtpConfigDualFollower(isExternalMaster)
-		case BoundaryClock:
-			return PtpConfigBC(isExternalMaster)
-		case DualNICBoundaryClock:
-			return PtpConfigDualNicBC(isExternalMaster, false)
-		case DualNICBoundaryClockHA:
-			return PtpConfigDualNicBC(isExternalMaster, true)
-		case TelcoGrandMasterClock:
-			isExternalMaster = false // WPC GM is the only GM under test
-			return PtpConfigTelcoGM(isExternalMaster)
-		case TelcoBoundaryClock:
-			return PtpConfigTelcoBC(isExternalMaster)
-		case TelcoGMOC:
-			return PtpConfigTGMOC()
-		case TelcoGMBC:
-			return PtpConfigTGMBC()
-		}
 	}
-	return nil
+}
+
+func requestedTopologyFound(mode PTPMode, externalGM bool, found map[string]bool) bool {
+	switch mode {
+	case OrdinaryClock:
+		if externalGM {
+			return found[AlgoOCExtGMString]
+		}
+		return found[AlgoOCString]
+	case DualFollowerClock:
+		if externalGM {
+			return found[AlgoDualFollowerExtGMString]
+		}
+		return found[AlgoDualFollowerString]
+	case BoundaryClock:
+		if externalGM {
+			return found[AlgoBCExtGMString] || found[AlgoBCWithSlavesExtGMString]
+		}
+		return found[AlgoBCString] || found[AlgoBCWithSlavesString]
+	case DualNICBoundaryClock, DualNICBoundaryClockHA:
+		if externalGM {
+			return found[AlgoDualNicBCExtGMString] || found[AlgoDualNicBCWithSlavesExtGMString]
+		}
+		return found[AlgoDualNicBCString] || found[AlgoDualNicBCWithSlavesString]
+	case TelcoGrandMasterClock:
+		return found[AlgoTelcoGMString]
+	case TelcoBoundaryClock:
+		if externalGM {
+			return found[AlgoTelcoBCExtGMString]
+		}
+		return found[AlgoTelcoBCString]
+	case TelcoGMOC:
+		return found[AlgoTGMOCString]
+	case TelcoGMBC:
+		return found[AlgoTGMBCString] || found[AlgoTGMBCWithSlavesString]
+	default:
+		return false
+	}
 }
 
 const retryDelay = 45 * time.Second

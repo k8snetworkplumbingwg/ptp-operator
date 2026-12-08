@@ -865,3 +865,20 @@ active_key_id 1
 		})
 	}
 }
+
+func TestRequestedTopologyFound(t *testing.T) {
+	found := map[string]bool{AlgoOCString: true, AlgoDualNicBCWithSlavesString: true}
+	if requestedTopologyFound(TelcoGMBC, false, found) {
+		t.Fatal("an unrelated solver result must not end topology discovery")
+	}
+	if !requestedTopologyFound(DualNICBoundaryClockHA, false, found) {
+		t.Fatal("a dual-NIC topology with downstream slaves should satisfy HA mode")
+	}
+	if requestedTopologyFound(DualNICBoundaryClockHA, true, found) {
+		t.Fatal("a local grandmaster topology must not satisfy external GM mode")
+	}
+	found[AlgoDualNicBCExtGMString] = true
+	if !requestedTopologyFound(DualNICBoundaryClockHA, true, found) {
+		t.Fatal("the external GM solution should satisfy HA mode")
+	}
+}
