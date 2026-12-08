@@ -4,7 +4,7 @@ run:
   issues-exit-code: 1
   tests: true
 issues:
-  new-from-rev: 40b7193bca87852ab9db658680d70bf2a96d10f6
+  new-from-rev: c0f2df2579e8b6912e84df46b17291f0211e015a
 linters:
   settings:
     govet:
@@ -39,6 +39,10 @@ linters:
   exclusions:
     generated: lax
     rules:
+      - path: _test\.go
+        linters:
+          - revive
+        text: dot-imports
       - path: (.+)\.go$
         text: "ST1000: at least one file in a package should have a package comment"
       - path: (.+)\.go$
