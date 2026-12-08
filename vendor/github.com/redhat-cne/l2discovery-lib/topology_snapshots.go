@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"os"
 	"time"
 
 	"github.com/redhat-cne/l2discovery-lib/pkg/l2client"
@@ -11,6 +12,19 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
+
+func topologyRetryTimeout() (time.Duration, error) {
+	const env = "L2_DISCOVERY_TOPOLOGY_TIMEOUT"
+	value, set := os.LookupEnv(env)
+	if !set {
+		return time.Minute, nil
+	}
+	timeout, err := time.ParseDuration(value)
+	if err != nil || timeout <= 0 {
+		return 0, fmt.Errorf("%s must be a positive Go duration, got %q", env, value)
+	}
+	return timeout, nil
+}
 
 func retryTopologySnapshots(ctx context.Context, pods *corev1.PodList, mode L2DaemonsetMode, ptpInterfacesOnly bool, accept func(L2Info) bool) (L2Info, error) {
 	expected := make(map[string]bool, len(pods.Items))
@@ -23,7 +37,11 @@ func retryTopologySnapshots(ctx context.Context, pods *corev1.PodList, mode L2Da
 		return nil, fmt.Errorf("no discovery pods scheduled")
 	}
 
-	ctx, cancel := context.WithTimeout(ctx, L2DiscoveryDuration*L2DiscoveryRetries)
+	timeout, err := topologyRetryTimeout()
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	snapshots := make(chan map[string]string, 1)
 	done := make(chan struct{})
 	go func() {

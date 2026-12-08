@@ -266,6 +266,7 @@ func (config *L2DiscoveryConfig) DiscoverL2Connectivity(ptpInterfacesOnly, allIF
 
 // GetL2DiscoveryConfigUntil evaluates fresh snapshots from one discovery session
 // until accept finds a usable topology or the report deadline expires.
+// L2_DISCOVERY_TOPOLOGY_TIMEOUT overrides the one-minute report deadline.
 func (config *L2DiscoveryConfig) GetL2DiscoveryConfigUntil(ctx context.Context, ptpInterfacesOnly, allIFs, useContainerCmds bool, image string, accept func(L2Info) bool) (L2Info, error) {
 	if accept == nil {
 		return nil, fmt.Errorf("topology acceptance callback is required")
