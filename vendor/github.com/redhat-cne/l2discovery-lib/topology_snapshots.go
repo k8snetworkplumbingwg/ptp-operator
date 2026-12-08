@@ -5,36 +5,66 @@ import (
 	"fmt"
 
 	"github.com/redhat-cne/l2discovery-lib/pkg/l2client"
+	daemonsets "github.com/redhat-cne/privileged-daemonset"
+	"github.com/sirupsen/logrus"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
-func discoverySnapshotReader(ctx context.Context, mode L2DaemonsetMode, ptpInterfacesOnly bool) (func(context.Context) (L2Info, error), error) {
+// DiscoverySession provides report snapshots while discovery pods are running.
+type DiscoverySession struct {
+	mode              L2DaemonsetMode
+	expected          map[string]bool
+	ptpInterfacesOnly bool
+	closed            bool
+}
+
+func (s *DiscoverySession) initReports(ctx context.Context, ptpInterfacesOnly bool) error {
 	pods, err := listDiscoveryPods(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("could not get l2 discovery pods: %w", err)
+		return fmt.Errorf("could not get l2 discovery pods: %w", err)
 	}
-	expected := make(map[string]bool, len(pods.Items))
+	s.ptpInterfacesOnly = ptpInterfacesOnly
+	s.expected = make(map[string]bool, len(pods.Items))
 	for _, pod := range pods.Items {
 		if pod.Spec.NodeName != "" && pod.DeletionTimestamp == nil {
-			expected[pod.Spec.NodeName] = true
+			s.expected[pod.Spec.NodeName] = true
 		}
 	}
-	if len(expected) == 0 {
-		return nil, fmt.Errorf("no discovery pods scheduled")
+	if len(s.expected) == 0 {
+		return fmt.Errorf("no discovery pods scheduled")
 	}
-	return func(ctx context.Context) (L2Info, error) {
-		reports, err := readTopologyReports(ctx, expected)
-		if err != nil {
-			return nil, err
+	return nil
+}
+
+// ReadSnapshot reads the latest reports into a new, independent topology.
+func (s *DiscoverySession) ReadSnapshot(ctx context.Context) (L2Info, error) {
+	if s.closed {
+		return nil, fmt.Errorf("discovery session is closed")
+	}
+	reports, err := readTopologyReports(ctx, s.expected)
+	if err != nil {
+		return nil, err
+	}
+	config, err := topologyFromReports(reports, s.ptpInterfacesOnly)
+	if err != nil {
+		return nil, err
+	}
+	config.L2DsMode = s.mode
+	return config, nil
+}
+
+// Close ends the session and removes discovery resources it owns.
+func (s *DiscoverySession) Close() {
+	if s.closed {
+		return
+	}
+	s.closed = true
+	if s.mode == Managed {
+		if err := daemonsets.DeleteNamespaceIfPresent(L2DiscoveryNsName); err != nil {
+			logrus.Errorf("error deleting l2 discovery namespace: %v", err)
 		}
-		config, err := topologyFromReports(reports, ptpInterfacesOnly)
-		if err != nil {
-			return nil, err
-		}
-		config.L2DsMode = mode
-		return config, nil
-	}, nil
+	}
 }
 
 func topologyFromReports(reports map[string]string, ptpInterfacesOnly bool) (*L2DiscoveryConfig, error) {

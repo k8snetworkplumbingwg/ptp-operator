@@ -258,52 +258,48 @@ func createDiscoveryDaemonSet(allIFs, useContainerCmds bool, image string) (*v1c
 	return pods, nil
 }
 
+// StartDiscovery opens a session for reading topology snapshots.
+// The caller must close the session when it is done reading.
+func StartDiscovery(ctx context.Context, ptpInterfacesOnly, allIFs, useContainerCmds bool, image string) (*DiscoverySession, error) {
+	session, err := startDiscovery(allIFs, useContainerCmds, image)
+	if err != nil {
+		return nil, err
+	}
+	if err := session.initReports(ctx, ptpInterfacesOnly); err != nil {
+		session.Close()
+		return nil, err
+	}
+	return session, nil
+}
+
+func startDiscovery(allIFs, useContainerCmds bool, image string) (*DiscoverySession, error) {
+	session := &DiscoverySession{mode: StringToL2Mode(os.Getenv("L2_DAEMONSET"))}
+	if session.mode == Managed {
+		if _, err := createDiscoveryDaemonSet(allIFs, useContainerCmds, image); err != nil {
+			session.Close()
+			return nil, err
+		}
+	}
+	return session, nil
+}
+
 // DiscoverL2Connectivity reads the reported topology in one discovery session.
 func (config *L2DiscoveryConfig) DiscoverL2Connectivity(ptpInterfacesOnly, allIFs, useContainerCmds bool, image string) error {
-	_, err := config.discoverL2Connectivity(context.Background(), ptpInterfacesOnly, allIFs, useContainerCmds, image, nil)
-	return err
-}
-
-// WithDiscoveryReports starts one discovery session and makes its reports
-// available to use until it returns. Each read builds an independent topology.
-func (config *L2DiscoveryConfig) WithDiscoveryReports(ctx context.Context, ptpInterfacesOnly, allIFs, useContainerCmds bool, image string, use func(read func(context.Context) (L2Info, error)) error) error {
-	if use == nil {
-		return fmt.Errorf("discovery report callback is required")
+	session, err := startDiscovery(allIFs, useContainerCmds, image)
+	if err != nil {
+		return err
 	}
-	_, err := config.discoverL2Connectivity(ctx, ptpInterfacesOnly, allIFs, useContainerCmds, image, use)
-	return err
-}
-
-func (config *L2DiscoveryConfig) discoverL2Connectivity(ctx context.Context, ptpInterfacesOnly, allIFs, useContainerCmds bool, image string, use func(func(context.Context) (L2Info, error)) error) (L2Info, error) {
-	mode := StringToL2Mode(os.Getenv("L2_DAEMONSET"))
-	if mode == Managed {
-		defer func() {
-			if err := daemonsets.DeleteNamespaceIfPresent(L2DiscoveryNsName); err != nil {
-				logrus.Errorf("error deleting l2 discovery namespace: %v", err)
-			}
-		}()
-		if _, err := createDiscoveryDaemonSet(allIFs, useContainerCmds, image); err != nil {
-			return nil, err
-		}
-	}
-	if use != nil {
-		read, err := discoverySnapshotReader(ctx, mode, ptpInterfacesOnly)
-		if err != nil {
-			return nil, err
-		}
-		return nil, use(read)
-	}
+	defer session.Close()
 
 	config.reset()
 	config.InitSkippedInterfaces()
-	config.L2DsMode = mode
+	config.L2DsMode = session.mode
 	// Sleep a short time to allow discovery to happen (first report after 5s)
 	time.Sleep(L2DiscoveryDuration)
 	// Get the L2 topology pods
 	if err := config.getL2TopologyDiscoveryPods(); err != nil {
-		return nil, fmt.Errorf("could not get l2 discovery pods: %w", err)
+		return fmt.Errorf("could not get l2 discovery pods: %w", err)
 	}
-	var err error
 	// Retry getL2Disc up to L2DiscoveryRetries times
 	for attempt := 1; attempt <= L2DiscoveryRetries; attempt++ {
 		err = config.getL2Disc(ptpInterfacesOnly)
@@ -319,10 +315,7 @@ func (config *L2DiscoveryConfig) discoverL2Connectivity(ctx context.Context, ptp
 	if err != nil {
 		logrus.Errorf("failed to get l2 discovery data after %d attempts, err=%s", L2DiscoveryRetries, err)
 	}
-	if err := config.createL2InternalGraph(ptpInterfacesOnly); err != nil {
-		return nil, err
-	}
-	return config, nil
+	return config.createL2InternalGraph(ptpInterfacesOnly)
 }
 
 // Print database with all NICs

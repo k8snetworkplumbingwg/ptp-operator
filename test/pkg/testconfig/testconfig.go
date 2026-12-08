@@ -26,7 +26,6 @@ import (
 	v1core "k8s.io/api/core/v1"
 	apiextensions "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/utils/ptr"
 )
 
@@ -810,23 +809,7 @@ func createPtpConfigurations(ctx context.Context) error {
 	mode := GlobalConfig.PtpModeDesired
 	isExternalMaster := ptphelper.IsExternalGM()
 	if mode != Discovery && mode != None {
-		timeout, err := topologyRetryTimeout()
-		if err != nil {
-			return err
-		}
-		err = l2lib.GlobalL2DiscoveryConfig.WithDiscoveryReports(ctx, true, false, useContainerCmds, getL2DiscoveryImage(),
-			func(read func(context.Context) (l2lib.L2Info, error)) error {
-				return wait.PollUntilContextTimeout(ctx, 5*time.Second, timeout, true, func(ctx context.Context) (bool, error) {
-					config, err := read(ctx)
-					if err != nil {
-						logrus.Debugf("Could not read discovery reports: %v", err)
-						return false, nil
-					}
-					solveDiscoveredTopology(config)
-					return requestedTopologyFound(mode, isExternalMaster, GlobalConfig.FoundSolutions), ctx.Err()
-				})
-			})
-		if err != nil {
+		if err := discoverRequestedTopology(ctx, mode, isExternalMaster, useContainerCmds); err != nil {
 			return fmt.Errorf("discovering %s topology: %w", mode, err)
 		}
 	} else {
@@ -862,6 +845,41 @@ func createPtpConfigurations(ctx context.Context) error {
 		return PtpConfigTGMBC()
 	}
 	return nil
+}
+
+func discoverRequestedTopology(ctx context.Context, mode PTPMode, externalGM, useContainerCmds bool) error {
+	timeout, err := topologyRetryTimeout()
+	if err != nil {
+		return err
+	}
+	session, err := l2lib.StartDiscovery(ctx, true, false, useContainerCmds, getL2DiscoveryImage())
+	if err != nil {
+		return err
+	}
+	defer session.Close()
+
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	ticker := time.NewTicker(5 * time.Second)
+	defer ticker.Stop()
+
+	for ctx.Err() == nil {
+		config, err := session.ReadSnapshot(ctx)
+		if err != nil {
+			logrus.Debugf("Could not read discovery reports: %v", err)
+		} else {
+			solveDiscoveredTopology(config)
+			if requestedTopologyFound(mode, externalGM, GlobalConfig.FoundSolutions) {
+				return ctx.Err()
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-ticker.C:
+		}
+	}
+	return ctx.Err()
 }
 
 func topologyRetryTimeout() (time.Duration, error) {
