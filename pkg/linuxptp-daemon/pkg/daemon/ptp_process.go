@@ -1,0 +1,1203 @@
+package daemon
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/golang/glog"
+	"github.com/k8snetworkplumbingwg/linuxptp-daemon/addons/generic"
+	"github.com/k8snetworkplumbingwg/linuxptp-daemon/pkg/alias"
+	"github.com/k8snetworkplumbingwg/linuxptp-daemon/pkg/config"
+	"github.com/k8snetworkplumbingwg/linuxptp-daemon/pkg/dpll"
+	"github.com/k8snetworkplumbingwg/linuxptp-daemon/pkg/event"
+	"github.com/k8snetworkplumbingwg/linuxptp-daemon/pkg/logfilter"
+	ptpnetwork "github.com/k8snetworkplumbingwg/linuxptp-daemon/pkg/network"
+	"github.com/k8snetworkplumbingwg/linuxptp-daemon/pkg/parser"
+	"github.com/k8snetworkplumbingwg/linuxptp-daemon/pkg/plugin"
+	"github.com/k8snetworkplumbingwg/linuxptp-daemon/pkg/process"
+	"github.com/k8snetworkplumbingwg/linuxptp-daemon/pkg/synce"
+	"github.com/k8snetworkplumbingwg/linuxptp-daemon/pkg/utils"
+	ptpv1 "github.com/k8snetworkplumbingwg/ptp-operator/api/v1"
+)
+
+// T-BC processes may reset the same hardware pins during parallel shutdown.
+var tbcPinResetMu sync.Mutex
+
+// ExecProcess base Process for
+type ExecProcess struct {
+	name              string
+	configName        string
+	configPath        string
+	messageTag        string
+	logFilters        []*logfilter.LogFilter
+	eventCh           chan event.Event
+	profileGeneration *event.ProfileGeneration
+	runDone           chan struct{}
+	stopCh            chan struct{}
+	conditions        map[process.Action]process.Condition
+	state             process.State
+	wg                sync.WaitGroup
+	execMutex         sync.RWMutex
+}
+
+// State returns the current process state of ExecProcess.
+func (p *ExecProcess) State() process.State {
+	p.execMutex.RLock()
+	defer p.execMutex.RUnlock()
+	return p.state
+}
+
+func (p *ExecProcess) setState(s process.State) {
+	p.execMutex.Lock()
+	p.state = s
+	p.execMutex.Unlock()
+}
+
+// MarkDead records a failed start without overriding a running or stopping process.
+func (p *ExecProcess) MarkDead() {
+	process.MarkDead(&p.execMutex, &p.state)
+}
+
+// Name returns the name of the ExecProcess.
+func (p *ExecProcess) Name() string {
+	return p.name
+}
+
+// ConfigName ...
+func (p *ExecProcess) ConfigName() string {
+	return p.configName
+}
+
+// Conditions returns the action conditions for the ExecProcess.
+func (p *ExecProcess) Conditions() map[process.Action]process.Condition {
+	return p.conditions
+}
+
+// SyncInitialState ...
+func (p *ExecProcess) SyncInitialState() {}
+
+type ptpProcess struct {
+	ExecProcess // TODO Make these the same
+
+	// TODO
+	cmd                 ProcessCmd
+	socketPath          string
+	ifaces              config.IFaces
+	nodeProfile         *ptpv1.PtpProfile
+	hasCollectedMetrics bool
+
+	dn *Daemon
+	pm *plugin.PluginManager
+
+	clockType  event.ClockType
+	logParser  parser.MetricsExtractor
+	ts2phcPoll ts2phcPollState
+
+	ptpClockThreshold     *ptpv1.PtpClockThreshold
+	haProfile             map[string][]string // stores list of interface name for each profile
+	syncERelations        *synce.Relations
+	tBCAttributes         tBCProcessAttributes
+	GrandmasterClockClass uint8
+	offset                float64
+	gnssSerialPort        string
+	sourceQualification   *sourceQualificationRuntime
+}
+
+func (p *ptpProcess) Profile() *ptpv1.PtpProfile {
+	return p.nodeProfile
+}
+
+func (p *ptpProcess) ClockType() event.ClockType {
+	return p.clockType
+}
+
+// sendPtp4lOffsetEvent inserts the current ptp4l offset into a sliding window and,
+// once per second, sends the window average to the T-BC state machine via the event
+// channel for aggregate worst-offset calculations.
+func (p *ptpProcess) sendPtp4lOffsetEvent() {
+	// TODO refactor to ptp4l process
+
+	if p.configName != p.tBCAttributes.trPortsConfigFile || p.tBCAttributes.offsetEventWindow == nil {
+		return
+	}
+	p.tBCAttributes.offsetEventWindow.Insert(p.offset)
+
+	nowSec := time.Now().Unix()
+	if nowSec == p.tBCAttributes.lastOffsetEventSec {
+		return
+	}
+	p.tBCAttributes.lastOffsetEventSec = nowSec
+
+	avgOffset := int64(p.tBCAttributes.offsetEventWindow.Mean())
+	glog.Infof("PTP4l offset event: %d", avgOffset)
+	select {
+	case p.eventCh <- p.profileGeneration.Stamp(event.Event{
+		Source:    event.PTP4l,
+		CfgName:   p.configName,
+		IFace:     p.tBCAttributes.activeTRPort(),
+		ClockType: p.clockType,
+		Time:      time.Now().UnixMilli(),
+		Data: &event.OffsetData{
+			Offset: avgOffset,
+		},
+	}):
+	default:
+		glog.Errorf("PTP4L OFFSET EVENT CHANNEL FULL for %s: DROPPING offset %d", p.configName, avgOffset)
+	}
+}
+
+// cmdRun runs given ptpProcess and restarts on errors
+// processOutput handles shared per-line processing for all process types:
+// chronyd prefix, plugin processing, clock ID replacement, log filtering,
+// metrics extraction, and HA failover.
+func (p *ptpProcess) processOutput(output string) string {
+	if !p.profileGeneration.Active() {
+		return output
+	}
+	if p.name == event.ChronydProcessName {
+		output = fmt.Sprintf("%s[%d]%s: %s", event.ChronydProcessName, p.cmd.Pid(), p.messageTag, output)
+	}
+	output = p.pm.ProcessLog(p.name, output)
+	output = p.replaceClockID(output)
+	printWhenNotEmpty(logfilter.FilterOutput(p.logFilters, output))
+	p.processPTPMetrics(output)
+	return output
+}
+
+// scanOutput reads from cmdReader line by line and processes it
+func (p *ptpProcess) scanOutput(cmdReader io.Reader) {
+	scanner := bufio.NewScanner(cmdReader)
+	for scanner.Scan() {
+		p.processOutput(scanner.Text())
+	}
+	if err := scanner.Err(); err != nil {
+		glog.Errorf("process %s[%s] scanner exited with an error: %s", p.name, p.configName, err)
+	}
+}
+
+func (p *ptpProcess) Start(ctx context.Context) error {
+	// The process manager and process goroutines share lifecycle and command state.
+	p.execMutex.Lock()
+	st := p.state
+	switch st {
+	case process.Starting, process.Running:
+		p.execMutex.Unlock()
+		glog.Infof("%s is already running", p.name)
+		return nil
+	case process.Stopping:
+		p.execMutex.Unlock()
+		return fmt.Errorf("%s is stopping", p.name)
+	}
+	if p.runDone != nil {
+		select {
+		case <-p.runDone:
+		default:
+			done := p.runDone
+			p.execMutex.Unlock()
+			select {
+			case <-done:
+				return p.Start(ctx)
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		p.execMutex.Unlock()
+		return err
+	}
+	p.stopCh = make(chan struct{})
+	done := make(chan struct{})
+	p.runDone = done
+	if p.cmd != nil {
+		p.cmd = p.cmd.Clone()
+	}
+	p.state = process.Starting
+	p.execMutex.Unlock()
+
+	if qlf := p.sourceQualification; qlf != nil {
+		result, exists := p.dn.processManager.clockMgr.SourceQualification(p.configName)
+		if !exists {
+			p.setState(st)
+			close(done)
+			return fmt.Errorf("source qualification is not configured for %s", p.configName)
+		}
+		qlf.start(ctx, result.Generation)
+	}
+	go p.run(done)
+	return nil
+}
+
+// run starts the managed process, streams its output, and waits for it to exit
+func (p *ptpProcess) run(done chan struct{}) {
+	defer close(done) // completion includes scanners and the footer, not just cmd.Wait
+	defer p.runCleanup()
+
+	p.execMutex.RLock()
+	cmd := p.cmd
+	p.execMutex.RUnlock()
+	if cmd == nil {
+		glog.Errorf("CmdRun() nil cmd for %s", p.name)
+		return
+	}
+
+	glog.Infof("Starting %s...", p.name)
+	glog.Infof("%s cmd: %s", p.name, p.cmd)
+
+	cmdReader, err := cmd.StdoutPipe()
+	if err != nil {
+		glog.Errorf("CmdRun() error creating StdoutPipe for %s: %v", p.name, err)
+		return
+	}
+
+	cmd.RedirectStderrToStdout()
+
+	p.execMutex.Lock()
+	if p.state == process.Stopping || !p.profileGeneration.Active() {
+		p.execMutex.Unlock()
+		_ = cmdReader.Close()
+		return
+	}
+	if err = cmd.Start(); err != nil {
+		p.state = process.Dead
+		p.execMutex.Unlock()
+		glog.Errorf("CmdRun() error starting %s: %v", p.name, err)
+		return
+	}
+	p.state = process.Running
+	p.execMutex.Unlock()
+	processStatus(p.name, p.messageTag, PtpProcessUp)
+	sendProcessStatusEvent(p.profileGeneration, p.eventCh, event.EventSource(p.name), p.configName, p.clockType, "", PtpProcessUp)
+
+	if p.name == event.Ts2PhcProcessName {
+		p.resetPollCycle()
+	}
+	p.wg.Go(func() {
+		p.scanOutput(cmdReader)
+	})
+
+	if waitErr := cmd.Wait(); waitErr != nil {
+		glog.Errorf("CmdRun() error waiting for %s: %v", p.name, waitErr)
+	}
+
+	if p.sourceQualification != nil {
+		p.finishSourceRun()
+	}
+	if p.profileClockType() == TBC && p.name == event.Ptp4lProcessName {
+		tbcPinResetMu.Lock()
+		p.pm.AfterRunPTPCommand(p.nodeProfile, "reset-to-default")
+		tbcPinResetMu.Unlock()
+	}
+
+	// Wait for the scanner to complete
+	p.wg.Wait()
+}
+
+// runCleanup is the deferred teardown for run()
+func (p *ptpProcess) runCleanup() {
+	p.execMutex.Lock()
+	stopped := p.state == process.Stopping || p.state == process.Stopped
+	if stopped {
+		p.state = process.Stopped
+	} else {
+		p.state = process.Dead
+	}
+	p.execMutex.Unlock()
+	if stopped {
+		glog.Infof("Process %s terminated", p.name)
+	} else {
+		glog.Infof("Process %s exited unexpectedly", p.name)
+	}
+	processStatus(p.name, p.messageTag, PtpProcessDown)
+	sendProcessStatusEvent(p.profileGeneration, p.eventCh, event.EventSource(p.name), p.configName, p.clockType, "", PtpProcessDown)
+	p.updateGMStatusOnProcessDown(p.name)
+}
+
+// for ts2phc along with processing metrics need to identify event
+func (p *ptpProcess) processPTPMetrics(output string) {
+	// TODO refactor into specific processes
+
+	state := event.PTP_FREERUN
+	if p.logParser != nil {
+		processWithParser(p, output)
+	} else if p.name == event.Synce4lProcessName {
+		configName := strings.Replace(strings.Replace(p.messageTag, "]", "", 1), "[", "", 1)
+		if configName == "" {
+			return
+		}
+		logEntry := synce.ParseLog(output)
+		p.processSynceEvents(logEntry)
+	} else {
+		configName, source, ptpOffset, clockState, iface := extractMetrics(p.messageTag, p.name, p.ifaces, output)
+		p.hasCollectedMetrics = true
+		p.offset = ptpOffset
+		if iface != "" { // for ptp4l/phc2sys this function only update metrics
+			var nmeaLocked *bool
+			ifaceName := masterOffsetIface.getByAlias(configName, iface).name
+			if iface != clockRealTime && p.name == event.Ts2PhcProcessName {
+				eventSource := p.ifaces.GetEventSource(ifaceName)
+				if eventSource == event.GNSS {
+					nmeaLocked = utils.ToPtr(true)
+				}
+			}
+			// ts2phc has to be handled differently since it announce holdover state when gnss is lost
+			// TODO: verify how 1pps is handled when lost
+			switch clockState {
+			case FREERUN:
+				state = event.PTP_FREERUN
+			case LOCKED:
+				state = event.PTP_LOCKED
+			case HOLDOVER:
+				state = event.PTP_HOLDOVER // consider s1 state as holdover,this passed to event to create metrics and events
+			}
+			p.processTs2PhcEvents(ptpOffset, source, ifaceName, state, nmeaLocked)
+		}
+	}
+}
+
+// cmdStop stops ptpProcess launched by cmdRun
+func (p *ptpProcess) Stop() error {
+	glog.Infof("stopping %s...", p.name)
+	p.execMutex.Lock()
+	st := p.state
+	if st == process.Dead {
+		p.state = process.Stopped
+	}
+	if st == process.Created || st == process.Stopping || st == process.Stopped || st == process.Dead {
+		p.execMutex.Unlock()
+		glog.Infof("%s is already stopped", p.name)
+		return nil
+	}
+	p.state = process.Stopping
+	stopCh := p.stopCh
+	if st == process.Starting {
+		p.execMutex.Unlock()
+		if stopCh != nil {
+			close(stopCh)
+		}
+		return nil
+	}
+	cmd := p.cmd
+	p.execMutex.Unlock()
+
+	if stopCh != nil {
+		close(stopCh)
+	}
+	if cmd != nil {
+		glog.Infof("Sending TERM to (%s) PID: %d", p.name, cmd.Pid())
+		err := terminateChild(p.name, cmd)
+		if err != nil {
+			err = fmt.Errorf("failed to send SIGTERM to %s (%d): %v", p.name, cmd.Pid(), err)
+			glog.Error(err)
+			return err
+		}
+	} else {
+		glog.Infof("not Sending TERM to (%s) which is nil", p.name)
+	}
+	return nil
+}
+
+// Wait joins the last run and its cleanup after start admission has closed.
+func (p *ptpProcess) Wait() {
+	p.execMutex.RLock()
+	done := p.runDone
+	p.execMutex.RUnlock()
+	if done != nil {
+		<-done
+	}
+}
+
+// func (p *ptpProcess) MonitorEvent(offset float64, clockState string) {
+// 	// not implemented
+// }
+
+func (p *ptpProcess) processTs2PhcEvents(ptpOffset float64, source string, iface string, state event.PTPState, nmeaLocked *bool) {
+	// TODO should be ts2phc process specific
+	var ptpState event.PTPState
+	ptpState = state
+	ptpOffsetInt64 := int64(ptpOffset)
+	// if state is HOLDOVER do not update the state
+	// transition to FREERUN if offset is outside configured thresholds
+	if shouldFreeRun(state, ptpOffset, p.ptpClockThreshold) {
+		ptpState = event.PTP_FREERUN
+	}
+
+	if source == event.Ts2PhcProcessName { // for ts2phc send it to event to create metrics and events
+		select {
+		case p.eventCh <- p.profileGeneration.Stamp(event.Event{
+			Source:     event.TS2PHC,
+			CfgName:    p.configName,
+			IFace:      iface,
+			ClockType:  p.clockType,
+			Time:       time.Now().UnixMilli(),
+			WriteToLog: nmeaLocked != nil,
+			Reset:      false,
+			Data: &event.OffsetData{
+				State:      ptpState,
+				Offset:     ptpOffsetInt64,
+				NMEALocked: nmeaLocked,
+			},
+		}):
+		default:
+		}
+	} else {
+		if iface != "" && iface != clockRealTime {
+			iface = alias.GetAlias(iface)
+		}
+		switch ptpState {
+		case event.PTP_LOCKED:
+			updateClockStateMetrics(p.name, iface, LOCKED, "")
+		case event.PTP_FREERUN:
+			updateClockStateMetrics(p.name, iface, FREERUN, "")
+		case event.PTP_HOLDOVER:
+			updateClockStateMetrics(p.name, iface, HOLDOVER, "")
+		}
+	}
+}
+
+// linuxptp 4.2 uses ptp device id ; this function will replace the ptp device id by the interface name
+func (p *ptpProcess) replaceClockID(input string) (output string) {
+	if p.name != event.Ts2PhcProcessName {
+		return input
+	}
+	// replace only for value with offset
+	if indx := strings.Index(input, offset); indx < 0 {
+		return input
+	}
+	// Replace all occurrences of the pattern with the replacement string
+	// ts2phc[1896327.319]: [ts2phc.0.config] dev/ptp4  offset    -1 s2 freq      -2
+	// Find the first match
+	match := clockIDRegEx.FindStringSubmatch(input)
+	if match == nil {
+		return input
+	}
+	// Extract the captured interface string (group 1)
+	iface := p.ifaces.GetPhcID2IFace(match[0])
+	// Fallback rationale:
+	// In some cases the ts2phc log may reference a PHC device that isn't yet
+	// present in this process' PHC->iface map (e.g., early logs before map build
+	// or when ts2phc tracks an iface not listed in ptp4lConf). To avoid
+	// mislabeling when multiple ts2phc-capable ifaces exist, we resolve the PHC
+	// by scanning all PTP-capable NICs and matching their PHC IDs.
+	if iface == match[0] || iface == "" {
+		glog.Infof("Fallback to discover PTP devices to resolve PHC ID for %s", match[0])
+		if nics, err := ptpnetwork.DiscoverPTPDevices(); err == nil {
+			for _, dev := range nics {
+				if ptpnetwork.GetPhcId(dev) == match[0] {
+					iface = dev
+					// Persist mapping so future lookups don't need fallback
+					updated := false
+					for idx := range p.ifaces {
+						if p.ifaces[idx].Name == dev {
+							p.ifaces[idx].PhcId = match[0]
+							updated = true
+							break
+						}
+					}
+					if !updated {
+						p.ifaces.Add(config.Iface{Name: dev, PhcId: match[0]})
+					}
+					break
+				}
+			}
+		}
+	}
+	if iface == "" || strings.HasPrefix(iface, "/dev/ptp") {
+		return input
+	}
+
+	output = clockIDRegEx.ReplaceAllString(input, iface)
+	return output
+}
+
+// updateGMStatusOnProcessDown send events when  ts2phc process is down by
+// send event to EventHandler
+func (p *ptpProcess) updateGMStatusOnProcessDown(process string) {
+	// TODO refactor into tsphc specific process
+
+	// need to update GM status for  following process kill for  ts2phc
+	if process == event.Ts2PhcProcessName {
+		// ts2phc process dead should update GM-STATUS
+		// Reset the entire event subsystem
+		// (this nullifies the remaining pieces in the event data if ts2phc was killed during ptp profile change)
+		select {
+		case p.eventCh <- p.profileGeneration.Stamp(event.Event{
+			Source:  event.TS2PHC,
+			CfgName: p.configName,
+			Reset:   true,
+		}):
+		default:
+		}
+	}
+}
+
+func (p *ptpProcess) processSynceEvents(logEntry synce.LogEntry) {
+	// TODO refactor into SyncE process
+
+	//                                          STATE  VALUE  DEVICE   SOURCE EXTSOURCE
+	//------------------------------------------------------------------------------------
+	// synce4l[627685.138]: [synce4l.0.config] LOCKED   0     synce1            GNSS
+	// synce4l[627685.138]: [synce4l.0.config] LOCKED   0     synce1  ens7f0
+	// synce4l[627602.593]: [synce4l.0.config] EXT_QL  255    synce1  ens7f0
+	// synce4l[627602.593]: [synce4l.0.config] QL  255    synce1  ens7f0
+	// synce4l[627602.593]: [synce4l.0.config] CLOCK_QUALITY  PRS    synce1  ens7f0
+	// synce4l[627602.540]: [synce4l.0.config] LOCKED   0     synce1
+
+	data := &event.SyncEData{State: event.PTP_UNKNOWN}
+	clockQuality := ""
+	iface := ""
+	populated := false
+
+	// synce4l[627602.540]: [synce4l.0.config] LOCKED   0     synce1
+	if logEntry.State != nil && logEntry.Source != nil {
+		if sDeviceConfig := p.SyncEDeviceByInterface(*logEntry.Source); sDeviceConfig != nil {
+			data.Device = sDeviceConfig.Name
+			data.NetworkOption = sDeviceConfig.NetworkOption
+			iface = *logEntry.Source
+			tState := synce.StringToEECState(strings.ReplaceAll(*logEntry.State, "EEC_LOCKED_HO_ACQ", "EEC_LOCKED"))
+			glog.Infof("STATE %s", tState)
+			data.State = tState.ToPTPState()
+			sDeviceConfig.LastClockState = data.State
+			data.EECState = *logEntry.State
+			populated = true
+		}
+	} else if logEntry.State == nil && logEntry.Source != nil && (logEntry.QL != synce.QL_DEFAULT_SSM || logEntry.ExtQl != synce.QL_DEFAULT_SSM) {
+		if sDeviceConfig := p.SyncEDeviceByInterface(*logEntry.Source); sDeviceConfig != nil {
+			iface = *logEntry.Source
+			// now decide on clock quality
+			if sDeviceConfig.ExtendedTlv == synce.ExtendedTLV_DISABLED && logEntry.QL != synce.QL_DEFAULT_SSM {
+				data.Device = sDeviceConfig.Name
+				data.NetworkOption = sDeviceConfig.NetworkOption
+				data.QL = utils.ToPtr[byte](logEntry.QL)
+				sDeviceConfig.LastQLState[*logEntry.Source] = &synce.QualityLevelInfo{
+					Priority:    0,
+					SSM:         logEntry.QL,
+					ExtendedSSM: synce.QL_DEFAULT_ENHSSM,
+				}
+				clockQuality, _ = sDeviceConfig.ClockQuality(synce.QualityLevelInfo{
+					Priority:    0,
+					SSM:         logEntry.QL,
+					ExtendedSSM: 0,
+				})
+				data.State = sDeviceConfig.LastClockState
+				populated = true
+				UpdateSynceQLMetrics(event.Synce4lProcessName, p.configName, iface, sDeviceConfig.NetworkOption, sDeviceConfig.Name, "SSM", logEntry.QL)
+				UpdateSynceQLMetrics(event.Synce4lProcessName, p.configName, iface, sDeviceConfig.NetworkOption, sDeviceConfig.Name, "Extended SSM", synce.QL_DEFAULT_ENHSSM)
+				UpdateSynceClockQlMetrics(event.Synce4lProcessName, p.configName, iface, sDeviceConfig.NetworkOption, sDeviceConfig.Name, int(logEntry.QL)+int(synce.QL_DEFAULT_ENHSSM))
+			} else if sDeviceConfig.ExtendedTlv == synce.ExtendedTLV_ENABLED {
+				var lastQLState *synce.QualityLevelInfo
+				var ok bool
+				iface = *logEntry.Source
+				if lastQLState, ok = sDeviceConfig.LastQLState[*logEntry.Source]; !ok || lastQLState == nil {
+					lastQLState = &synce.QualityLevelInfo{
+						Priority:    0,
+						SSM:         logEntry.QL,
+						ExtendedSSM: logEntry.ExtQl,
+					}
+					sDeviceConfig.LastQLState[*logEntry.Source] = lastQLState
+				}
+				if lastQLState.SSM != synce.QL_DEFAULT_SSM && logEntry.ExtQl != synce.QL_DEFAULT_SSM { // then have both ql
+					data.NetworkOption = sDeviceConfig.NetworkOption
+					data.Device = sDeviceConfig.Name
+					data.ExtQL = utils.ToPtr[byte](logEntry.ExtQl)
+					data.QL = utils.ToPtr[byte](lastQLState.SSM)
+					sDeviceConfig.LastQLState[*logEntry.Source].ExtendedSSM = logEntry.ExtQl
+					clockQuality, _ = sDeviceConfig.ClockQuality(synce.QualityLevelInfo{
+						SSM:         lastQLState.SSM,
+						ExtendedSSM: lastQLState.ExtendedSSM,
+						Priority:    0,
+					})
+
+					UpdateSynceQLMetrics(event.Synce4lProcessName, p.configName, iface, sDeviceConfig.NetworkOption, sDeviceConfig.Name, "SSM", lastQLState.SSM)
+					UpdateSynceQLMetrics(event.Synce4lProcessName, p.configName, iface, sDeviceConfig.NetworkOption, sDeviceConfig.Name, "Extended SSM", logEntry.ExtQl)
+					UpdateSynceClockQlMetrics(event.Synce4lProcessName, p.configName, iface, sDeviceConfig.NetworkOption, sDeviceConfig.Name, int(lastQLState.SSM)+int(logEntry.ExtQl))
+
+					data.State = sDeviceConfig.LastClockState
+					populated = true
+				} else if logEntry.QL != synce.QL_DEFAULT_SSM { // else we have only QL
+					lastQLState.SSM = logEntry.QL // wait for extTlv
+				}
+			}
+			if clockQuality != "" {
+				data.ClockQuality = clockQuality
+			}
+		}
+	}
+	if populated {
+		glog.Info(data)
+		select {
+		case p.eventCh <- p.profileGeneration.Stamp(event.Event{
+			Source:     event.SYNCE,
+			CfgName:    p.configName,
+			IFace:      iface,
+			Time:       time.Now().UnixMilli(),
+			WriteToLog: true,
+			Reset:      false,
+			Data:       data,
+		}):
+		default:
+		}
+	}
+}
+
+func (p *ptpProcess) SyncEDeviceByInterface(iface string) *synce.Config {
+	// TODO refactor into SyncE process
+
+	if p.syncERelations != nil {
+		for _, sConfig := range p.syncERelations.Devices {
+			for _, name := range sConfig.Ifaces {
+				if name == iface {
+					return sConfig
+				}
+			}
+		}
+	}
+	return nil
+}
+
+// SyncEDeviceByName ....
+func (p *ptpProcess) SyncEDeviceByName(name string) *synce.Config {
+	// TODO refactor into SyncE process
+
+	if p.syncERelations != nil {
+		for _, sConfig := range p.syncERelations.Devices {
+			if sConfig.Name == name {
+				return sConfig
+			}
+		}
+	}
+	return nil
+}
+
+func (p *ptpProcess) getPTPClockID() (string, error) {
+	leadingNic, found := p.nodeProfile.PtpSettings["leadingInterface"]
+	if !found {
+		return "", fmt.Errorf("leadingInterface not found in ptpProfile")
+	}
+	key := fmt.Sprintf("%s[%s]", dpll.ClockIdStr, leadingNic)
+	leadingClockID, found := p.nodeProfile.PtpSettings[key]
+	if !found {
+		return "", fmt.Errorf("leading interface ClockId not found in ptpProfile")
+	}
+	id, err := strconv.ParseUint(leadingClockID, 10, 64)
+	if err != nil {
+		return "", fmt.Errorf("failed to parse clock ID string %s: %s", leadingClockID, err)
+	}
+	formatKey := fmt.Sprintf("clockIdFormat[%s]", leadingNic)
+	format, found := p.nodeProfile.PtpSettings[formatKey]
+	if found && format == "EUI-48" {
+		// MAC address format
+		return fmt.Sprintf("%06x.fffe.%06x",
+			id&0x0000ffffff000000>>24, id&0xffffff), nil
+	}
+	// Default format is EUE-64. For Intel WPC, it is EUI-64 alike, but not strictly compliant.
+	// So we will fix it
+	return fmt.Sprintf("%06x.fffe.%06x",
+		id&0xffffff0000000000>>40, id&0xffffff), nil
+}
+
+type tBCProcessAttributes struct {
+	trPortsConfigFile string
+	trIfaceNames      []string
+	activePort        string
+	// offsetEventWindow averages ptp4l offsets and sends them to the T-BC state machine once per second
+	offsetEventWindow  *utils.Window
+	lastOffsetEventSec int64
+}
+
+func (t *tBCProcessAttributes) activeTRPort() string {
+	if t.activePort != "" {
+		return t.activePort
+	}
+	if len(t.trIfaceNames) > 0 {
+		return t.trIfaceNames[0]
+	}
+	return ""
+}
+
+func buildPtpCmdLine(name, configPath string, opts *string, nodeProfile *ptpv1.PtpProfile) string {
+	o := ""
+	if opts != nil {
+		o = *opts
+	}
+	return addScheduling(nodeProfile, fmt.Sprintf("/usr/sbin/%s -f %s %s", name, configPath, o))
+}
+
+func buildCmd(cmdLine string) ProcessCmd {
+	args := strings.Split(cmdLine, " ")
+	return NewExecCmd(exec.Command(args[0], args[1:]...))
+}
+
+// Add fifo scheduling if specified in nodeProfile
+func addScheduling(nodeProfile *ptpv1.PtpProfile, cmdLine string) string {
+	if nodeProfile.PtpSchedulingPolicy != nil && *nodeProfile.PtpSchedulingPolicy == "SCHED_FIFO" {
+		if nodeProfile.PtpSchedulingPriority == nil {
+			glog.Errorf("Priority must be set for SCHED_FIFO; using default scheduling.")
+			return cmdLine
+		}
+		priority := *nodeProfile.PtpSchedulingPriority
+		if priority < 1 || priority > 65 {
+			glog.Errorf("Invalid priority %d; using default scheduling.", priority)
+			return cmdLine
+		}
+		cmdLine = fmt.Sprintf("/bin/chrt -f %d %s", priority, cmdLine)
+		glog.Infof(cmdLine)
+		return cmdLine
+	}
+	return cmdLine
+}
+
+type ptpProcessEnv struct {
+	runID         int
+	nodeProfile   *ptpv1.PtpProfile
+	clockType     event.ClockType
+	dn            *Daemon
+	leadingNic    string
+	upstreamPorts []string
+	hasFailover   bool
+	topology      *ProfileTopology
+}
+
+func profileClockType(p *ptpv1.PtpProfile) string {
+	if p == nil || p.PtpSettings == nil {
+		return ""
+	}
+	return p.PtpSettings["clockType"]
+}
+
+func (p *ptpProcess) profileClockType() string {
+	return profileClockType(p.nodeProfile)
+}
+
+func optsFor(name string, profile *ptpv1.PtpProfile) *string {
+	switch name {
+	case event.Ptp4lProcessName:
+		if profile.Ptp4lOpts == nil {
+			// ptp4l is still constructed when Opts is omitted (legacy dummy).
+			s := " "
+			return &s
+		}
+		return profile.Ptp4lOpts
+	case event.Phc2SysProcessName:
+		return profile.Phc2sysOpts
+	case event.Ts2PhcProcessName:
+		return profile.Ts2PhcOpts
+	case event.Synce4lProcessName:
+		return profile.Synce4lOpts
+	case event.ChronydProcessName:
+		return profile.ChronydOpts
+	default:
+		return nil
+	}
+}
+
+func confFor(name string, profile *ptpv1.PtpProfile) *string {
+	switch name {
+	case event.Ptp4lProcessName:
+		return profile.Ptp4lConf
+	case event.Phc2SysProcessName:
+		return profile.Phc2sysConf
+	case event.Ts2PhcProcessName:
+		return profile.Ts2PhcConf
+	case event.Synce4lProcessName:
+		return profile.Synce4lConf
+	case event.ChronydProcessName:
+		return profile.ChronydConf
+	default:
+		return nil
+	}
+}
+
+func newPtpProcess(name, configFile, configPath, socketPath, messageTag string, nodeProfile *ptpv1.PtpProfile, clockType event.ClockType, dn *Daemon) *ptpProcess {
+	return &ptpProcess{
+		ExecProcess: ExecProcess{
+			name:              name,
+			configName:        configFile,
+			configPath:        configPath,
+			messageTag:        messageTag,
+			logFilters:        logfilter.GetLogFilters(name, messageTag, nodeProfile.PtpSettings),
+			eventCh:           dn.processManager.eventsIn,
+			profileGeneration: dn.profileGeneration,
+		},
+		socketPath:        socketPath,
+		nodeProfile:       nodeProfile,
+		clockType:         clockType,
+		ptpClockThreshold: getPTPThreshold(nodeProfile),
+		logParser:         getParser(name),
+		dn:                dn,
+		pm:                &dn.pluginManager,
+	}
+}
+
+func (p *ptpProcess) loadProcessConf(env ptpProcessEnv) (*Ptp4lConf, *string, error) {
+	confInput := confFor(p.name, env.nodeProfile)
+	opts := optsFor(p.name, env.nodeProfile)
+
+	output := &Ptp4lConf{}
+	err := output.PopulatePtp4lConf(confInput, nil)
+	if err != nil {
+		printNodeProfile(env.nodeProfile)
+		return nil, nil, err
+	}
+	if env.dn != nil && env.dn.interfaceResolver != nil {
+		output.ResolveInterfaceNames(env.dn.interfaceResolver)
+		switch p.name {
+		case event.ChronydProcessName:
+			output.ResolveChronydInterfaceNames(env.dn.interfaceResolver)
+		case event.Ts2PhcProcessName:
+			output.ResolveTs2PhcInterfaceNames(env.dn.interfaceResolver)
+		}
+	}
+
+	if env.nodeProfile.Interface != nil && *env.nodeProfile.Interface != "" {
+		output.AddInterfaceSection(*env.nodeProfile.Interface)
+	}
+	return output, opts, nil
+}
+
+func (p *ptpProcess) addMonitorFlags(output *Ptp4lConf, opts *string) {
+	addFlagsForMonitor(p.name, opts, output)
+}
+
+func (p *ptpProcess) writeProcessConf(output *Ptp4lConf, configOutput string) error {
+	if confInput := confFor(p.name, p.nodeProfile); confInput != nil {
+		*confInput = configOutput
+	}
+	p.gnssSerialPort = output.gnss_serial_port
+	err := os.WriteFile(p.configPath, []byte(configOutput), 0o644)
+	if err != nil {
+		printNodeProfile(p.nodeProfile)
+		return fmt.Errorf("failed to write the configuration file named %s: %v", p.configPath, err)
+	}
+	return nil
+}
+
+func (p *ptpProcess) renderPtp4lConf(env ptpProcessEnv, output *Ptp4lConf, opts *string) error {
+	output.ExtendGlobalSection(*env.nodeProfile.Name, p.messageTag, p.socketPath, p.name)
+	p.addMonitorFlags(output, opts)
+	configOutput, ifaces := output.RenderPtp4lConf()
+	p.ifaces = ifaces
+	if p.name == event.Ts2PhcProcessName {
+		p.resetPollCycle()
+	}
+	return p.writeProcessConf(output, configOutput)
+}
+
+func getPtp4lSocket(configPrefix string, runID int) string {
+	return fmt.Sprintf("%s/ptp4l.%d.socket", configPrefix, runID)
+}
+
+func getPtp4lConfig(runID int) string {
+	return fmt.Sprintf("ptp4l.%d.config", runID)
+}
+
+// NewPtp4lProcess creates a new ptp4l process instance.
+func NewPtp4lProcess(env ptpProcessEnv) (*ptpProcess, error) {
+	policy, err := resolveSourceQualificationPolicy(env.nodeProfile)
+	if err != nil {
+		return nil, err
+	}
+	configFile := getPtp4lConfig(env.runID)
+	p := newPtpProcess(
+		event.Ptp4lProcessName,
+		configFile,
+		fmt.Sprintf("%s/%s", configPrefix, configFile),
+		getPtp4lSocket(configPrefix, env.runID),
+		fmt.Sprintf("[ptp4l.%d.config:{level}]", env.runID),
+		env.nodeProfile,
+		env.clockType,
+		env.dn,
+	)
+	output, opts, err := p.loadProcessConf(env)
+	if err != nil {
+		return nil, err
+	}
+	if err = p.renderPtp4lConf(env, output, opts); err != nil {
+		return nil, err
+	}
+	for i := range p.ifaces {
+		if len(env.upstreamPorts) > 0 && env.leadingNic == p.ifaces[i].Name {
+			p.ifaces[i].Source = event.PTP4l
+		}
+	}
+	p.cmd = buildCmd(buildPtpCmdLine(event.Ptp4lProcessName, p.configPath, opts, env.nodeProfile))
+	p.tBCAttributes = tBCProcessAttributes{
+		trPortsConfigFile: configFile,
+	}
+	if len(env.upstreamPorts) > 0 && env.clockType == event.TBC {
+		p.tBCAttributes.trIfaceNames = env.upstreamPorts
+		if sInSyncConditionTh, thresholdConfigured := env.nodeProfile.PtpSettings["inSyncConditionThreshold"]; thresholdConfigured {
+			_, err = strconv.ParseFloat(sInSyncConditionTh, 64)
+			if err != nil {
+				return nil, fmt.Errorf("failed to parse inSyncConditionThreshold: %s", err)
+			}
+		}
+		offsetEventWindowSize := defaultPtp4lOffsetEventWindowSize
+		if sWindowSize, ok := env.nodeProfile.PtpSettings["ptp4lOffsetEventWindowSize"]; ok {
+			if ws, parseErr := strconv.Atoi(sWindowSize); parseErr == nil && ws > 0 {
+				offsetEventWindowSize = ws
+			} else {
+				glog.Warningf("invalid ptp4lOffsetEventWindowSize %q, using default %d", sWindowSize, defaultPtp4lOffsetEventWindowSize)
+			}
+		}
+		p.tBCAttributes.offsetEventWindow = utils.NewWindow(offsetEventWindowSize)
+	}
+	if policy.applicable {
+		if err = p.configureSourceQualification(policy); err != nil {
+			return nil, err
+		}
+	}
+	return p, nil
+}
+
+// NewPhc2sysProcess creates a new phc2sys process instance.
+func NewPhc2sysProcess(env ptpProcessEnv) (*ptpProcess, error) {
+	configFile := fmt.Sprintf("phc2sys.%d.config", env.runID)
+	configPath := fmt.Sprintf("%s/%s", configPrefix, configFile)
+	ptpHAEnabled := len(listHAMemberProfiles(env.nodeProfile)) > 0
+	var socketPath, messageTag string
+	if ptpHAEnabled {
+		messageTag = fmt.Sprintf("[phc2sys.%d.config:{level}]", env.runID)
+	} else {
+		socketPath = fmt.Sprintf("%s/ptp4l.%d.socket", configPrefix, env.runID)
+		messageTag = fmt.Sprintf("[ptp4l.%d.config:{level}]", env.runID)
+	}
+	p := newPtpProcess(
+		event.Phc2SysProcessName,
+		configFile,
+		configPath,
+		socketPath,
+		messageTag,
+		env.nodeProfile,
+		env.clockType,
+		env.dn,
+	)
+	p.haProfile = make(map[string][]string)
+	output, opts, err := p.loadProcessConf(env)
+	if err != nil {
+		return nil, err
+	}
+	if err = p.renderPtp4lConf(env, output, opts); err != nil {
+		return nil, err
+	}
+
+	if env.topology.isHAProfile(getProfileName(env.nodeProfile)) {
+		*opts += " " + haSocketOpts(env.topology)
+	}
+
+	cmdLine := buildPtpCmdLine(event.Phc2SysProcessName, configPath, opts, env.nodeProfile)
+	p.cmd = buildCmd(cmdLine)
+	if p.conditions == nil {
+		p.conditions = map[process.Action]process.Condition{}
+	}
+	if env.clockType == event.GM || env.clockType == event.TBC {
+		startCond := phc2sysOffsetStartCondition(env)
+		if env.clockType == event.GM && env.hasFailover {
+			startCond = process.Any{Conditions: []process.Condition{
+				startCond,
+				process.OnPluginEvent{EventName: generic.GnssRecoveredEventName},
+			}}
+			// A crash must not wait for the one-time recovery event again.
+			p.conditions[process.ActionRecover] = process.Immediate{}
+			p.conditions[process.ActionStop] = process.OnPluginEvent{EventName: generic.GnssFailoverEventName}
+		}
+		p.conditions[process.ActionStart] = startCond
+		glog.Infof("phc2sys delayed start: ActionStart=%s", startCond)
+	}
+	return p, nil
+}
+
+// phc2sysOffsetStartCondition gates phc2sys startup. T-BC is always
+// source-qualification enabled; T-GM has no qualification policy and instead
+// waits for its own ts2phc to lock with sub-second offsets. HA profiles are BC
+// clocks and never get here.
+func phc2sysOffsetStartCondition(env ptpProcessEnv) process.Condition {
+	if _, err := resolveSourceQualificationPolicy(env.nodeProfile); err != nil {
+		glog.Errorf("phc2sys source policy: %v", err)
+		return process.Never{}
+	}
+	if env.clockType == event.GM || profileClockType(env.nodeProfile) == TGM {
+		cfgName := fmt.Sprintf("ts2phc.%d.config", env.runID)
+		return process.OnStateAndOffsetForCount{
+			ClockID:    cfgName,
+			ConfigName: cfgName,
+			Source:     event.TS2PHC,
+			State:      event.PTP_LOCKED,
+			MaxOffset:  1e9,
+			Count:      3,
+		}
+	}
+	return process.OnSourceQualified{ConfigName: getPtp4lConfig(env.runID)}
+}
+
+// shouldWaitForPhc2sys checks if ts2phc should wait for phc2sys based on profile configuration.
+// Returns true if the profile has phc2sys configured or is part of an HA scenario.
+func shouldWaitForPhc2sys(profile *ptpv1.PtpProfile, haProfile map[string][]string) bool {
+	if profile == nil || profile.Name == nil {
+		return false
+	}
+
+	// phc2sys is created if the profile has Phc2sysConf or Phc2sysOpts configured
+	if profile.Phc2sysConf != nil || profile.Phc2sysOpts != nil {
+		return true
+	}
+
+	// HA profiles always have phc2sys (that's the point of HA)
+	// Check if this profile is part of an HA scenario
+	if haProfile != nil && len(haProfile[*profile.Name]) > 0 {
+		return true
+	}
+
+	return false
+}
+
+// NewTs2phcProcess creates a new ts2phc process instance.
+func NewTs2phcProcess(env ptpProcessEnv) (*ptpProcess, error) {
+	configFile := fmt.Sprintf("ts2phc.%d.config", env.runID)
+	configPath := fmt.Sprintf("%s/%s", configPrefix, configFile)
+	socketPath := fmt.Sprintf("%s/ptp4l.%d.socket", configPrefix, env.runID)
+	messageTag := fmt.Sprintf("[ts2phc.%d.config:{level}]", env.runID)
+	p := newPtpProcess(event.Ts2PhcProcessName, configFile, configPath, socketPath, messageTag, env.nodeProfile, env.clockType, env.dn)
+	// DPLL is considered to be running along with ts2phc
+	maxInSpecOffset, maxHoldoverOffSet, maxHoldoverTimeout, inSpecTimer, frequencyTraceable := dpll.CalculateTimer(env.nodeProfile)
+	if env.clockType == event.GM {
+		// update ts2phcOpts with the new config
+		configOpts := env.nodeProfile.Ts2PhcOpts
+		if configOpts != nil && *configOpts != "" {
+			if !strings.Contains(*configOpts, "--ts2phc.holdover") {
+				if frequencyTraceable {
+					*configOpts += " --ts2phc.holdover " + strconv.FormatInt(maxHoldoverTimeout, 10)
+				} else {
+					*configOpts += " --ts2phc.holdover " + strconv.FormatInt(min(inSpecTimer, maxHoldoverTimeout), 10)
+				}
+			} // there is a 5s delay in the NMEA driver, accepting pulses 5s after the last valid NMEA message, so that might need to be subtracted from that value
+			// need more testing to confirm
+			if !strings.Contains(*configOpts, "--servo_offset_threshold") {
+				if frequencyTraceable {
+					*configOpts += " --servo_offset_threshold " + strconv.FormatInt(maxHoldoverOffSet, 10)
+				} else {
+					*configOpts += " --servo_offset_threshold " + strconv.FormatInt(min(maxInSpecOffset, maxHoldoverOffSet), 10)
+				}
+			}
+			if !strings.Contains(*configOpts, "--servo_num_offset_values") { // if consecutive smaller offsets (less than the threshold) are not observed, the system stays in S2
+				*configOpts += " --servo_num_offset_values 10"
+			}
+		}
+	}
+	output, opts, err := p.loadProcessConf(env)
+	if err != nil {
+		return nil, err
+	}
+	if err = p.renderPtp4lConf(env, output, opts); err != nil {
+		return nil, err
+	}
+	p.cmd = buildCmd(buildPtpCmdLine(event.Ts2PhcProcessName, configPath, opts, env.nodeProfile))
+	if profileClockType(env.nodeProfile) == TBC && env.dn != nil && p.conditions == nil {
+		p.conditions = ts2phcConditionsForTBC(p, env)
+	}
+	return p, nil
+}
+
+// ts2phcConditionsForTBC gates T-BC ts2phc startup. T-BC is always
+// source-qualification enabled; when the profile configures phc2sys, ts2phc
+// also waits for the OS clock (already filtered by the configured phc2sys
+// thresholds) to report phc2sys LOCKED.
+func ts2phcConditionsForTBC(p *ptpProcess, env ptpProcessEnv) map[process.Action]process.Condition {
+	if _, err := resolveSourceQualificationPolicy(env.nodeProfile); err != nil {
+		glog.Errorf("ts2phc source policy: %v", err)
+		return map[process.Action]process.Condition{process.ActionStart: process.Never{}}
+	}
+	cfgName := getPtp4lConfig(env.runID)
+	startConditions := []process.Condition{process.OnSourceQualified{ConfigName: cfgName}}
+	if shouldWaitForPhc2sys(env.nodeProfile, p.haProfile) {
+		startConditions = append(startConditions, &process.OnProcessState{
+			ConfigName: cfgName,
+			Source:     string(event.PHC2SYS),
+			State:      event.PTP_LOCKED,
+		})
+	}
+	return map[process.Action]process.Condition{process.ActionStart: &process.All{Conditions: startConditions}}
+}
+
+// NewSyncEProcess creates a new synce process instance.
+func NewSyncEProcess(env ptpProcessEnv) (*ptpProcess, error) {
+	configFile := fmt.Sprintf("synce4l.%d.config", env.runID)
+	configPath := fmt.Sprintf("%s/%s", configPrefix, configFile)
+	messageTag := fmt.Sprintf("[synce4l.%d.config]", env.runID)
+	p := newPtpProcess(event.Synce4lProcessName, configFile, configPath, "", messageTag, env.nodeProfile, env.clockType, env.dn)
+	output, opts, err := p.loadProcessConf(env)
+	if err != nil {
+		return nil, err
+	}
+	output.ExtendGlobalSection(*env.nodeProfile.Name, p.messageTag, p.socketPath, p.name)
+	p.addMonitorFlags(output, opts)
+	var configOutput string
+	configOutput, p.syncERelations = output.RenderSyncE4lConf(env.nodeProfile.PtpSettings)
+	if err = p.writeProcessConf(output, configOutput); err != nil {
+		return nil, err
+	}
+	p.cmd = buildCmd(buildPtpCmdLine(event.Synce4lProcessName, configPath, opts, env.nodeProfile))
+	return p, nil
+}
+
+func processStatus(processName, messageTag string, status int64) {
+	cfgName := cfgNameFromMessageTag(messageTag)
+	glog.V(14).Infof("processStatus: process=%s config=%s status=%d", processName, cfgName, status)
+}
+
+func cfgNameFromMessageTag(messageTag string) string {
+	cfgName := strings.Replace(strings.Replace(messageTag, "]", "", 1), "[", "", 1)
+	if cfgName != "" {
+		cfgName = strings.Split(cfgName, MessageTagSuffixSeperator)[0]
+	}
+	return cfgName
+}
+
+func getPTPThreshold(nodeProfile *ptpv1.PtpProfile) *ptpv1.PtpClockThreshold {
+	if nodeProfile.PtpClockThreshold != nil {
+		// Deep-copy optional source settings so policy resolution cannot mutate
+		// the profile or erase the distinction between omission and explicit zero.
+		th := nodeProfile.PtpClockThreshold.DeepCopy()
+		return &ptpv1.PtpClockThreshold{
+			HoldOverTimeout:                th.HoldOverTimeout,
+			MaxOffsetThreshold:             th.MaxOffsetThreshold,
+			PtpSourceQualifiedThreshold:    th.PtpSourceQualifiedThreshold,
+			PtpSourceDisqualifiedThreshold: th.PtpSourceDisqualifiedThreshold,
+			PtpSourceQualifiedSamples:      th.PtpSourceQualifiedSamples,
+			PtpSourceDisqualifiedSamples:   th.PtpSourceDisqualifiedSamples,
+			PtpSourceUseS3:                 th.PtpSourceUseS3,
+		}
+	} else if isNtpFailoverEnabled(nodeProfile) {
+		return &ptpv1.PtpClockThreshold{
+			HoldOverTimeout:    5,
+			MaxOffsetThreshold: 1000,
+		}
+	}
+	return &ptpv1.PtpClockThreshold{
+		HoldOverTimeout:    5,
+		MaxOffsetThreshold: 100,
+	}
+}
+
+func isNtpFailoverEnabled(nodeProfile *ptpv1.PtpProfile) bool {
+	pluginOpts, ok := nodeProfile.Plugins["ntpfailover"]
+	if !ok || pluginOpts == nil {
+		return false
+	}
+	var opts struct {
+		GnssFailover bool `json:"gnssFailover"`
+	}
+	if err := json.Unmarshal(pluginOpts.Raw, &opts); err != nil {
+		return false
+	}
+	return opts.GnssFailover
+}
