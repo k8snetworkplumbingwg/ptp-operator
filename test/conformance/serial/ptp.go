@@ -5189,11 +5189,22 @@ func getClockStateByProcess(metrics, process string) (string, bool) {
 	return "", false
 }
 
+// refreshPodOnNotFound re-resolves pod to the live daemon pod on its node when an
+// operation failed because the referenced pod no longer exists. Pods
+// referenced from a cached TestConfig can be deleted mid-suite (e.g. the
+// daemonset rolls when configuration is re-applied). Exec failures surface as
+// plain SPDY "error upgrading connection" errors that are not typed
+// *kerrors.StatusError, so a bare IsNotFound check never matches them; fall
+// back to the API server's "pods <name> not found" message embedded in the
+// error string.
 func refreshPodOnNotFound(pod *v1core.Pod, err error) {
 	if err == nil || pod == nil {
 		return
 	}
-	if !kerrors.IsNotFound(err) {
+	podNotFound := kerrors.IsNotFound(err) ||
+		(strings.Contains(err.Error(), "not found") &&
+			strings.Contains(err.Error(), pod.Name))
+	if !podNotFound {
 		return
 	}
 	nodeName := pod.Spec.NodeName
@@ -5201,6 +5212,9 @@ func refreshPodOnNotFound(pod *v1core.Pod, err error) {
 	newPod, refreshErr := ptphelper.GetPtpPodOnNode(nodeName)
 	if refreshErr != nil {
 		fmt.Fprintf(GinkgoWriter, "Failed to refresh pod for node %s: %v\n", nodeName, refreshErr)
+		return
+	}
+	if newPod.Name == pod.Name {
 		return
 	}
 	*pod = newPod
