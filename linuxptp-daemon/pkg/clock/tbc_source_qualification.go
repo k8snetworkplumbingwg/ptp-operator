@@ -7,9 +7,9 @@ import (
 	"sync/atomic"
 
 	"github.com/golang/glog"
-	"github.com/k8snetworkplumbingwg/linuxptp-daemon/pkg/event"
-	parserconstants "github.com/k8snetworkplumbingwg/linuxptp-daemon/pkg/parser/constants"
-	"github.com/k8snetworkplumbingwg/linuxptp-daemon/pkg/utils"
+	"github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/event"
+	parserconstants "github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/parser/constants"
+	"github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/utils"
 )
 
 var sourceGeneration atomic.Uint64

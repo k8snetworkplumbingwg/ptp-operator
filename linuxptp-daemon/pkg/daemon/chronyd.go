@@ -3,9 +3,9 @@ package daemon
 import (
 	"fmt"
 
-	"github.com/k8snetworkplumbingwg/linuxptp-daemon/addons/generic"
-	"github.com/k8snetworkplumbingwg/linuxptp-daemon/pkg/event"
-	"github.com/k8snetworkplumbingwg/linuxptp-daemon/pkg/process"
+	"github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/addons/generic"
+	"github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/event"
+	"github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/process"
 )
 
 type chronydProcess struct {

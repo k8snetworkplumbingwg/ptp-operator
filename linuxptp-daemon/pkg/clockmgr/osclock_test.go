@@ -3,12 +3,12 @@ package clockmgr_test
 import (
 	"testing"
 
-	"github.com/k8snetworkplumbingwg/linuxptp-daemon/pkg/clock"
-	"github.com/k8snetworkplumbingwg/linuxptp-daemon/pkg/clockmgr"
-	"github.com/k8snetworkplumbingwg/linuxptp-daemon/pkg/event"
-	"github.com/k8snetworkplumbingwg/linuxptp-daemon/pkg/ipc"
-	parserconstants "github.com/k8snetworkplumbingwg/linuxptp-daemon/pkg/parser/constants"
-	"github.com/k8snetworkplumbingwg/linuxptp-daemon/pkg/protocol"
+	"github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/clock"
+	"github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/clockmgr"
+	"github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/event"
+	"github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/ipc"
+	parserconstants "github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/parser/constants"
+	"github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/protocol"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )

@@ -9,8 +9,8 @@ import (
 	"time"
 
 	leaphash "github.com/facebook/time/leaphash"
-	"github.com/k8snetworkplumbingwg/linuxptp-daemon/pkg/testhelpers"
-	"github.com/k8snetworkplumbingwg/linuxptp-daemon/pkg/ublox"
+	"github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/testhelpers"
+	"github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/ublox"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	v1 "k8s.io/api/core/v1"
