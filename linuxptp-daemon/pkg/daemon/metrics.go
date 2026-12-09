@@ -10,12 +10,12 @@ import (
 	"sync"
 	"time"
 
+	ptpv1 "github.com/k8snetworkplumbingwg/ptp-operator/api/v1"
 	"github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/alias"
 	"github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/clock"
 	"github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/dpll"
 	"github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/event"
 	"github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/synce"
-	ptpv1 "github.com/k8snetworkplumbingwg/ptp-operator/api/v1"
 
 	"github.com/golang/glog"
 	"github.com/prometheus/client_golang/prometheus/collectors"

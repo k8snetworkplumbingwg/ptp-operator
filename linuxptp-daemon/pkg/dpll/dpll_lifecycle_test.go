@@ -9,10 +9,10 @@ import (
 	"testing/synctest"
 	"time"
 
+	ptpv1 "github.com/k8snetworkplumbingwg/ptp-operator/api/v1"
 	"github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/config"
 	"github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/event"
 	"github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/process"
-	ptpv1 "github.com/k8snetworkplumbingwg/ptp-operator/api/v1"
 	"github.com/mdlayher/genetlink"
 	"github.com/mdlayher/netlink"
 	"github.com/stretchr/testify/assert"

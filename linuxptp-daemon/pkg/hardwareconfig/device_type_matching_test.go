@@ -6,8 +6,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	dpll "github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/dpll-netlink"
 	ptpv2alpha1 "github.com/k8snetworkplumbingwg/ptp-operator/api/v2alpha1"
+	dpll "github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/dpll-netlink"
 )
 
 // These tests verify that EEC/PPS parent devices are matched by their actual

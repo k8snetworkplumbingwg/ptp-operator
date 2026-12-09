@@ -3,9 +3,9 @@ package hardwareconfig
 import (
 	"strings"
 
+	ptpv2alpha1 "github.com/k8snetworkplumbingwg/ptp-operator/api/v2alpha1"
 	"github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/parser"
 	"github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/parser/constants"
-	ptpv2alpha1 "github.com/k8snetworkplumbingwg/ptp-operator/api/v2alpha1"
 )
 
 // PTPStateDetector monitors PTP state changes based on hardware config behavior rules

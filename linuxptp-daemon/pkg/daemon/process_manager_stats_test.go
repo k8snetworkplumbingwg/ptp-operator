@@ -9,6 +9,8 @@ import (
 	"testing/synctest"
 	"time"
 
+	ptpv1 "github.com/k8snetworkplumbingwg/ptp-operator/api/v1"
+	ptpv2alpha1 "github.com/k8snetworkplumbingwg/ptp-operator/api/v2alpha1"
 	"github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/clock"
 	"github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/clockmgr"
 	"github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/event"
@@ -19,8 +21,6 @@ import (
 	"github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/pmc"
 	"github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/process"
 	"github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/utils"
-	ptpv1 "github.com/k8snetworkplumbingwg/ptp-operator/api/v1"
-	ptpv2alpha1 "github.com/k8snetworkplumbingwg/ptp-operator/api/v2alpha1"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )

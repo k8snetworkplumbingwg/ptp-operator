@@ -9,12 +9,12 @@ import (
 
 	"github.com/golang/glog"
 	expect "github.com/google/goexpect"
+	ptpv1 "github.com/k8snetworkplumbingwg/ptp-operator/api/v1"
 	"github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/event"
 	pmcPkg "github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/pmc"
 	"github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/process"
 	"github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/protocol"
 	"github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/utils"
-	ptpv1 "github.com/k8snetworkplumbingwg/ptp-operator/api/v1"
 )
 
 const (
