@@ -1,32 +1,30 @@
 name: Validate
 
-on: [push, pull_request]
+on:
+  push:
+    branches:
+      - monorepo
+  pull_request:
+    branches:
+      - monorepo
 
 jobs:
-  test:
-    strategy:
-      matrix:
-        os: [ubuntu-latest]
-
-    runs-on: ${{ matrix.os }}
-
+  validate:
+    runs-on: ubuntu-latest
     steps:
-      - name: Checkout code
+      - name: Checkout
         uses: actions/checkout@v5
 
-      - name: Install Go
-        uses: actions/setup-go@v5
+      - name: Set up Go
+        uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
 
-      - name: Install Dependencies
-        run: go mod tidy && go mod download
-
-      - name: Run vet
+      - name: Vet
         run: make vet
-        
-      - name: Run fmt
-        run: make fmt 
+
+      - name: Format check
+        run: make fmt
 
       - name: Bundle check
         run: make bundle-check

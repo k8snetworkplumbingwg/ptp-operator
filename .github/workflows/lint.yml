@@ -1,12 +1,12 @@
-name: golangci-lint
+name: Lint
 
 on:
   push:
     branches:
-      - main
+      - monorepo
   pull_request:
     branches:
-      - main
+      - monorepo
 
 permissions:
   contents: read
@@ -14,11 +14,9 @@ permissions:
 
 jobs:
   lint:
-    name: Run GolangCI-Lint
     runs-on: ubuntu-latest
-
     steps:
-      - name: Checkout code
+      - name: Checkout
         uses: actions/checkout@v5
         with:
           fetch-depth: 0
@@ -28,7 +26,8 @@ jobs:
         with:
           go-version-file: go.mod
 
-      - name: lint test
+      - name: Run golangci-lint
         uses: golangci/golangci-lint-action@v9
         with:
           version: v2.12
+          args: ./...
