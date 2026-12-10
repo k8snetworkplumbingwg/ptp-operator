@@ -5,7 +5,6 @@ WORKDIR /go/src/github.com/k8snetworkplumbingwg/ptp-operator
 
 COPY go.mod go.sum ./
 COPY vendor vendor
-RUN --mount=type=cache,target=/go/pkg/mod go mod download
 
 COPY linuxptp-daemon linuxptp-daemon
 ARG GIT_COMMIT=unknown
