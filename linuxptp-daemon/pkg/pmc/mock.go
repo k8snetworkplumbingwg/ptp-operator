@@ -3,7 +3,7 @@ package pmc
 import (
 	"sync"
 
-	"github.com/k8snetworkplumbingwg/linuxptp-daemon/pkg/protocol"
+	"github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/protocol"
 )
 
 // GetCall records a single getter invocation on the MockClient.

@@ -2,8 +2,8 @@ package daemon
 
 import (
 	"github.com/golang/glog"
-	"github.com/k8snetworkplumbingwg/linuxptp-daemon/addons"
-	"github.com/k8snetworkplumbingwg/linuxptp-daemon/pkg/plugin"
+	"github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/addons"
+	"github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/plugin"
 )
 
 func registerPlugins(plugins []string) (plugin.PluginManager, []string) {

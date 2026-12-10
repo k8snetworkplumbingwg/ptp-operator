@@ -1,7 +1,7 @@
 package intel
 
 import (
-	"github.com/k8snetworkplumbingwg/linuxptp-daemon/pkg/ublox"
+	"github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/ublox"
 )
 
 // UblxCmdList is a list of UblxCmd items.

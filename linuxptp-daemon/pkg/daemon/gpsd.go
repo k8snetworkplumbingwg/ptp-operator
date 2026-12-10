@@ -12,11 +12,11 @@ import (
 	"time"
 
 	"github.com/golang/glog"
-	"github.com/k8snetworkplumbingwg/linuxptp-daemon/pkg/config"
-	"github.com/k8snetworkplumbingwg/linuxptp-daemon/pkg/event"
-	"github.com/k8snetworkplumbingwg/linuxptp-daemon/pkg/leap"
-	"github.com/k8snetworkplumbingwg/linuxptp-daemon/pkg/process"
-	"github.com/k8snetworkplumbingwg/linuxptp-daemon/pkg/ublox"
+	"github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/config"
+	"github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/event"
+	"github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/leap"
+	"github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/process"
+	"github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/ublox"
 	ptpv1 "github.com/k8snetworkplumbingwg/ptp-operator/api/v1"
 	gpsdlib "github.com/stratoberry/go-gpsd"
 )

@@ -1,7 +1,11 @@
 #!/bin/bash
 # Run unit tests and generate filtered coverage profile.
 set -e
-go test $(go list ./... | grep -vE '/test/|/hack/validate-crds$') -coverprofile=coverage.raw.out
+test_pkgs="$(go list ./... | grep -vE '/test/|/hack/validate-crds$')"
+if [ "$(go env GOOS)" != linux ]; then
+    test_pkgs="$(printf '%s\n' "$test_pkgs" | grep -v '/ptp-tools/gnss-sim')"
+fi
+SKIP_GNSS_MONITORING=1 go test --tags=unittests $test_pkgs -coverprofile=coverage.raw.out
 grep -vE "zz_generated|mock_|/test/|vendor/|/bin/" coverage.raw.out > coverage.out
 
 # Conformance helper packages and gnss-sim are outside the filtered operator module
@@ -11,6 +15,6 @@ grep -vE "zz_generated|mock_|/test/|vendor/|/bin/" coverage.raw.out > coverage.o
 go test ./test/pkg/ptphelper/... ./test/pkg/pods/...
 # Pure testconfig unit tests (exclude discovery helpers that need a live cluster).
 go test ./test/pkg/testconfig/ -run 'TestClockNodeInfo|TestHasGNSSDeviceWrapperFindsSibling|TestPreferDiffNodeSolution|TestStripPhc2sysRealtimeOpts|TestIsTelcoGMMode|TestDirectConnectionTopologySolutions' -count=1
-if [ -d ptp-tools/gnss-sim ]; then
+if [ -d ptp-tools/gnss-sim ] && [ "$(go env GOOS)" = linux ]; then
 	(cd ptp-tools/gnss-sim && go test ./...)
 fi

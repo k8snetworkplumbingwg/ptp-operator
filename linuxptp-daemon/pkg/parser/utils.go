@@ -1,6 +1,6 @@
 package parser
 
-import "github.com/k8snetworkplumbingwg/linuxptp-daemon/pkg/parser/constants"
+import "github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/parser/constants"
 
 // clockStateFromServo converts PTP state strings to clock state constants
 func clockStateFromServo(s string) constants.ClockState {

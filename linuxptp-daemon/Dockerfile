@@ -1,24 +1,19 @@
 FROM registry.access.redhat.com/ubi9/go-toolset:1.26 AS builder
 # Set as root to permission issues as its only for the builder
 USER root
-WORKDIR /go/src/github.com/k8snetworkplumbingwg/linuxptp-daemon
+WORKDIR /go/src/github.com/k8snetworkplumbingwg/ptp-operator
 
 COPY go.mod go.sum ./
 COPY vendor vendor
 RUN --mount=type=cache,target=/go/pkg/mod go mod download
 
-COPY addons addons
-COPY cmd cmd
-COPY deploy deploy
-COPY hack hack
-COPY Makefile Makefile
-COPY pkg pkg
+COPY linuxptp-daemon linuxptp-daemon
 ARG GIT_COMMIT=unknown
 ENV GIT_COMMIT=${GIT_COMMIT}
 # Optional Go build tags. Empty by default; set --build-arg GO_BUILD_TAGS=pprof
 # to build a profiling-enabled image (adds the pprof endpoints, see pkg/profiling).
 ARG GO_BUILD_TAGS=
-RUN --mount=type=cache,target=/root/.cache/go-build make GO_BUILD_TAGS="${GO_BUILD_TAGS}"
+RUN --mount=type=cache,target=/root/.cache/go-build make -C linuxptp-daemon GO_BUILD_TAGS="${GO_BUILD_TAGS}"
 
 FROM quay.io/centos/centos:stream9
 
@@ -43,6 +38,6 @@ RUN ln -s /usr/sbin/gpsd /usr/local/sbin/gpsd
 RUN ln -s /usr/bin/ubxtool /usr/local/bin/ubxtool
 
 
-COPY --from=builder /go/src/github.com/k8snetworkplumbingwg/linuxptp-daemon/bin/ptp /usr/local/bin/
+COPY --from=builder /go/src/github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/bin/ptp /usr/local/bin/
 
 CMD ["/usr/local/bin/ptp"]

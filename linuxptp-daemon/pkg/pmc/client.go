@@ -1,6 +1,6 @@
 package pmc
 
-import "github.com/k8snetworkplumbingwg/linuxptp-daemon/pkg/protocol"
+import "github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/protocol"
 
 // Client abstracts the PMC I/O layer so that callers in the event and daemon
 // packages can be tested without spawning real pmc processes.

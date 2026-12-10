@@ -17,7 +17,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/controller"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
-	"github.com/k8snetworkplumbingwg/linuxptp-daemon/pkg/daemon"
+	"github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/daemon"
 )
 
 // PtpConfigReconciler reconciles PtpConfig objects and provides configuration updates to the daemon

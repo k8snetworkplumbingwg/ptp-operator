@@ -23,12 +23,12 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/cache"
 	"sigs.k8s.io/controller-runtime/pkg/healthz"
 
-	"github.com/k8snetworkplumbingwg/linuxptp-daemon/pkg/config"
-	"github.com/k8snetworkplumbingwg/linuxptp-daemon/pkg/controller"
-	"github.com/k8snetworkplumbingwg/linuxptp-daemon/pkg/daemon"
-	"github.com/k8snetworkplumbingwg/linuxptp-daemon/pkg/features"
-	"github.com/k8snetworkplumbingwg/linuxptp-daemon/pkg/leap"
-	"github.com/k8snetworkplumbingwg/linuxptp-daemon/pkg/profiling"
+	"github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/config"
+	"github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/controller"
+	"github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/daemon"
+	"github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/features"
+	"github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/leap"
+	"github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/profiling"
 
 	ptpv1 "github.com/k8snetworkplumbingwg/ptp-operator/api/v1"
 	ptpv2alpha1 "github.com/k8snetworkplumbingwg/ptp-operator/api/v2alpha1"
