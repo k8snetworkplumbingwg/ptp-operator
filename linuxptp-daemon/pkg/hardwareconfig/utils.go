@@ -13,7 +13,7 @@ import (
 	"github.com/golang/glog"
 	"github.com/mdlayher/netlink"
 
-	dpll "github.com/k8snetworkplumbingwg/linuxptp-daemon/pkg/dpll-netlink"
+	dpll "github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/dpll-netlink"
 	ptpv2alpha1 "github.com/k8snetworkplumbingwg/ptp-operator/api/v2alpha1"
 )
 

@@ -3,8 +3,8 @@ package hardwareconfig
 import (
 	"strings"
 
-	"github.com/k8snetworkplumbingwg/linuxptp-daemon/pkg/parser"
-	"github.com/k8snetworkplumbingwg/linuxptp-daemon/pkg/parser/constants"
+	"github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/parser"
+	"github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/parser/constants"
 	ptpv2alpha1 "github.com/k8snetworkplumbingwg/ptp-operator/api/v2alpha1"
 )
 

@@ -7,13 +7,13 @@ import (
 
 	fbprotocol "github.com/facebook/time/ptp/protocol"
 	"github.com/golang/glog"
-	"github.com/k8snetworkplumbingwg/linuxptp-daemon/pkg/debug"
-	"github.com/k8snetworkplumbingwg/linuxptp-daemon/pkg/event"
-	"github.com/k8snetworkplumbingwg/linuxptp-daemon/pkg/ipc"
-	"github.com/k8snetworkplumbingwg/linuxptp-daemon/pkg/parser"
-	"github.com/k8snetworkplumbingwg/linuxptp-daemon/pkg/pmc"
-	"github.com/k8snetworkplumbingwg/linuxptp-daemon/pkg/protocol"
-	"github.com/k8snetworkplumbingwg/linuxptp-daemon/pkg/utils"
+	"github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/debug"
+	"github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/event"
+	"github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/ipc"
+	"github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/parser"
+	"github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/pmc"
+	"github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/protocol"
+	"github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/utils"
 )
 
 // GM is a Grand Master clock instance.

@@ -8,12 +8,12 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/k8snetworkplumbingwg/linuxptp-daemon/pkg/alias"
-	"github.com/k8snetworkplumbingwg/linuxptp-daemon/pkg/event"
-	"github.com/k8snetworkplumbingwg/linuxptp-daemon/pkg/ipc"
-	"github.com/k8snetworkplumbingwg/linuxptp-daemon/pkg/pmc"
-	"github.com/k8snetworkplumbingwg/linuxptp-daemon/pkg/protocol"
-	"github.com/k8snetworkplumbingwg/linuxptp-daemon/pkg/utils"
+	"github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/alias"
+	"github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/event"
+	"github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/ipc"
+	"github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/pmc"
+	"github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/protocol"
+	"github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/utils"
 
 	fbprotocol "github.com/facebook/time/ptp/protocol"
 	"github.com/golang/glog"

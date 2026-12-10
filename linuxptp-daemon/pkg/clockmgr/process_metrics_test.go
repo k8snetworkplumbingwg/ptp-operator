@@ -3,12 +3,12 @@ package clockmgr
 import (
 	"testing"
 
-	"github.com/k8snetworkplumbingwg/linuxptp-daemon/pkg/alias"
-	"github.com/k8snetworkplumbingwg/linuxptp-daemon/pkg/clock"
-	"github.com/k8snetworkplumbingwg/linuxptp-daemon/pkg/event"
-	parserconstants "github.com/k8snetworkplumbingwg/linuxptp-daemon/pkg/parser/constants"
-	"github.com/k8snetworkplumbingwg/linuxptp-daemon/pkg/pmc"
-	"github.com/k8snetworkplumbingwg/linuxptp-daemon/pkg/utils"
+	"github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/alias"
+	"github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/clock"
+	"github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/event"
+	parserconstants "github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/parser/constants"
+	"github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/pmc"
+	"github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/utils"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/stretchr/testify/require"
 )

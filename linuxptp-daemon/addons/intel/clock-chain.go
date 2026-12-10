@@ -5,8 +5,8 @@ import (
 	"fmt"
 
 	"github.com/golang/glog"
-	dpll "github.com/k8snetworkplumbingwg/linuxptp-daemon/pkg/dpll-netlink"
-	"github.com/k8snetworkplumbingwg/linuxptp-daemon/pkg/hardwareconfig"
+	dpll "github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/dpll-netlink"
+	"github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/hardwareconfig"
 
 	ptpv1 "github.com/k8snetworkplumbingwg/ptp-operator/api/v1"
 )

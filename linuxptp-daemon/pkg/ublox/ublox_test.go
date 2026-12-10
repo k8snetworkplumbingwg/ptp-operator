@@ -4,8 +4,8 @@ import (
 	"os"
 	"testing"
 
-	"github.com/k8snetworkplumbingwg/linuxptp-daemon/pkg/testhelpers"
-	"github.com/k8snetworkplumbingwg/linuxptp-daemon/pkg/ublox"
+	"github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/testhelpers"
+	"github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/ublox"
 	"github.com/stretchr/testify/assert"
 )
 

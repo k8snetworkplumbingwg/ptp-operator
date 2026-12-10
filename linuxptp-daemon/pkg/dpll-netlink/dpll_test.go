@@ -5,7 +5,7 @@ import (
 	"os"
 	"testing"
 
-	"github.com/k8snetworkplumbingwg/linuxptp-daemon/pkg/testhelpers"
+	"github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/testhelpers"
 	"github.com/mdlayher/genetlink"
 	"github.com/mdlayher/netlink"
 	"github.com/stretchr/testify/assert"
