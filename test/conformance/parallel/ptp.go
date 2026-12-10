@@ -370,7 +370,7 @@ func testSyncState(soakTestConfig ptptestconfig.SoakTestConfig, fullConfig testc
 	var err error
 	var i int
 	for i = 0; i < maxPushInitialEventAttempts; i++ {
-		err = event.PushInitialEvent(string(ptpEvent.OsClockSyncStateChange), 10*time.Second)
+		err = event.PushLatestInitialEvent(string(ptpEvent.OsClockSyncStateChange), 10*time.Second)
 		if err == nil {
 			break
 		}
