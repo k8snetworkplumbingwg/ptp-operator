@@ -1214,6 +1214,12 @@ var _ = Describe("["+strings.ToLower(DesiredMode.String())+"-serial]", Serial, f
 				if fullConfig.PtpModeDiscovered != testconfig.DualNICBoundaryClockHA {
 					Skip("Test only valid for Dual NIC Boundary Clocks with phc2sys HA configuration (DualNICBCHA)")
 				}
+				// openshift_ptp_ha_profile_status ships with PTP operator 5.2. Older
+				// daemons still run the failover, so keep the log-transition checks.
+				haProfileStatusSupported := ptpOperatorVersionAtLeast("5.2")
+				if !haProfileStatusSupported {
+					logrus.Info("openshift_ptp_ha_profile_status requires PTP operator 5.2+; skipping HA profile assertions")
+				}
 
 				By("Identifying which interface phc2sys is currently using")
 				primaryPtpConfig := (*ptpv1.PtpConfig)(fullConfig.DiscoveredClockUnderTestPtpConfig)
@@ -1266,14 +1272,16 @@ var _ = Describe("["+strings.ToLower(DesiredMode.String())+"-serial]", Serial, f
 					Fail(fmt.Sprintf("Selected interface %s does not belong to the primary boundary clock config. Primary interfaces: %v", selectedInterface, primaryBCSlaveInterfaces))
 				}
 
-				By("Verifying ha_profile_status reports the primary profile ACTIVE and the secondary INACTIVE")
-				Eventually(func() error {
-					if err := metrics.CheckHAProfileStatus(primaryProfile, true, haNodeName); err != nil {
-						return err
-					}
-					return metrics.CheckHAProfileStatus(secondaryProfile, false, haNodeName)
-				}, pkg.TimeoutIn3Minutes, 5*time.Second).Should(BeNil(),
-					"primary HA profile must be ACTIVE and secondary INACTIVE while phc2sys uses the primary")
+				if haProfileStatusSupported {
+					By("Verifying ha_profile_status reports the primary profile ACTIVE and the secondary INACTIVE")
+					Eventually(func() error {
+						if err := metrics.CheckHAProfileStatus(primaryProfile, true, haNodeName); err != nil {
+							return err
+						}
+						return metrics.CheckHAProfileStatus(secondaryProfile, false, haNodeName)
+					}, pkg.TimeoutIn3Minutes, 5*time.Second).Should(BeNil(),
+						"primary HA profile must be ACTIVE and secondary INACTIVE while phc2sys uses the primary")
+				}
 
 				// Wait for some time to ensure the regex won't match the previous log entry
 				time.Sleep(2 * time.Second)
@@ -1305,14 +1313,16 @@ var _ = Describe("["+strings.ToLower(DesiredMode.String())+"-serial]", Serial, f
 					Fail(fmt.Sprintf("Selected interface %s does not belong to the secondary boundary clock config. Secondary interfaces: %v", newSelectedInterface, secondaryBCSlaveInterfaces))
 				}
 
-				By("Verifying ha_profile_status flips to the secondary profile ACTIVE after failover")
-				Eventually(func() error {
-					if err := metrics.CheckHAProfileStatus(secondaryProfile, true, haNodeName); err != nil {
-						return err
-					}
-					return metrics.CheckHAProfileStatus(primaryProfile, false, haNodeName)
-				}, pkg.TimeoutIn3Minutes, 5*time.Second).Should(BeNil(),
-					"secondary HA profile must become ACTIVE and primary INACTIVE after failover")
+				if haProfileStatusSupported {
+					By("Verifying ha_profile_status flips to the secondary profile ACTIVE after failover")
+					Eventually(func() error {
+						if err := metrics.CheckHAProfileStatus(secondaryProfile, true, haNodeName); err != nil {
+							return err
+						}
+						return metrics.CheckHAProfileStatus(primaryProfile, false, haNodeName)
+					}, pkg.TimeoutIn3Minutes, 5*time.Second).Should(BeNil(),
+						"secondary HA profile must become ACTIVE and primary INACTIVE after failover")
+				}
 
 				time.Sleep(2 * time.Second)
 				ifUpTime := time.Now()
@@ -1343,14 +1353,16 @@ var _ = Describe("["+strings.ToLower(DesiredMode.String())+"-serial]", Serial, f
 					Fail(fmt.Sprintf("Selected interface %s is not the original primary interface %s", selectedInterface, primaryInterface))
 				}
 
-				By("Verifying ha_profile_status returns to the primary profile ACTIVE after recovery")
-				Eventually(func() error {
-					if err := metrics.CheckHAProfileStatus(primaryProfile, true, haNodeName); err != nil {
-						return err
-					}
-					return metrics.CheckHAProfileStatus(secondaryProfile, false, haNodeName)
-				}, pkg.TimeoutIn3Minutes, 5*time.Second).Should(BeNil(),
-					"primary HA profile must be ACTIVE again and secondary INACTIVE after recovery")
+				if haProfileStatusSupported {
+					By("Verifying ha_profile_status returns to the primary profile ACTIVE after recovery")
+					Eventually(func() error {
+						if err := metrics.CheckHAProfileStatus(primaryProfile, true, haNodeName); err != nil {
+							return err
+						}
+						return metrics.CheckHAProfileStatus(secondaryProfile, false, haNodeName)
+					}, pkg.TimeoutIn3Minutes, 5*time.Second).Should(BeNil(),
+						"primary HA profile must be ACTIVE again and secondary INACTIVE after recovery")
+				}
 			})
 
 		})
@@ -2761,6 +2773,11 @@ var _ = Describe("["+strings.ToLower(DesiredMode.String())+"-serial]", Serial, f
 				if fullConfig.PtpModeDiscovered != testconfig.BoundaryClock &&
 					fullConfig.PtpModeDiscovered != testconfig.DualNICBoundaryClock {
 					Skip("test only valid for BC and DualNICBC (not DualNICBCHA HA)")
+				}
+				// Reverse phc2sys FREERUN detection requires the 5.2 daemon and
+				// cloud-event-proxy; on 5.1 CLOCK_REALTIME stays LOCKED.
+				if !ptpOperatorVersionAtLeast("5.2") {
+					Skip("OsClockSyncState FREERUN on reverse phc2sys requires PTP operator 5.2+")
 				}
 				if !bcProfileHasNetworkDisciplinedOsClock((*ptpv1.PtpConfig)(fullConfig.DiscoveredClockUnderTestPtpConfig)) {
 					Skip("requires phc2sysOpts with -a -r for CLOCK_REALTIME reverse-sync; " +
