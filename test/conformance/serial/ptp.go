@@ -1376,8 +1376,8 @@ var _ = Describe("["+strings.ToLower(DesiredMode.String())+"-serial]", Serial, f
 		// ptp4l won't promote itself to GM on sync loss and won't report clockClass
 		// 248. BeforeAll edits the config in place (gmCapable=1 + clockClass 248)
 		// and restores it via DeferCleanup.
-		Context("clockClass when locking PTP source on single NIC boundary clock", Ordered, ContinueOnFailure, func() {
-			const eventTimeout = pkg.TimeoutIn5Minutes
+		Context("clockClass when locking PTP source on single NIC boundary clock", Ordered, func() {
+			eventTimeout := pkg.EventTimeout()
 			freerun := ClockClassFreerun          // 248
 			locked := int(fbprotocol.ClockClass6) // 6
 			var (
@@ -1469,8 +1469,8 @@ var _ = Describe("["+strings.ToLower(DesiredMode.String())+"-serial]", Serial, f
 
 		// Dual-NIC boundary clock: after locking each PTP source, verify the
 		// clockClass via cloud events (node-level) and per-NIC via metrics.
-		Context("clockClass when locking PTP source on dual NIC boundary clock", Ordered, ContinueOnFailure, func() {
-			const eventTimeout = pkg.TimeoutIn5Minutes
+		Context("clockClass when locking PTP source on dual NIC boundary clock", Ordered, func() {
+			eventTimeout := pkg.EventTimeout()
 			freerun := ClockClassFreerun          // 248
 			locked := int(fbprotocol.ClockClass6) // 6
 			var (
@@ -1506,7 +1506,7 @@ var _ = Describe("["+strings.ToLower(DesiredMode.String())+"-serial]", Serial, f
 				monitorCtx, cancelMonitor := context.WithCancel(context.Background())
 				DeferCleanup(cancelMonitor)
 				// Bound startup without expiring the stream during later test steps.
-				startupTimer := time.AfterFunc(eventTimeout, cancelMonitor)
+				startupTimer := time.AfterFunc(pkg.EventStartupTimeout(), cancelMonitor)
 				defer startupTimer.Stop()
 				evCtx = startBCClockClassEvents(monitorCtx, nodeName, false)
 				Expect(startupTimer.Stop()).To(BeTrue(), "event monitor setup exceeded %s", eventTimeout)
@@ -2884,6 +2884,9 @@ var _ = Describe("["+strings.ToLower(DesiredMode.String())+"-serial]", Serial, f
 				if fullConfig.PtpModeDiscovered != testconfig.TelcoGrandMasterClock {
 					Skip("ts2phc only runs in GM configuration")
 				}
+				if err := event.PushInitialEvent(string(ptpEvent.GnssStateChange), pkg.Timeout10Seconds); err != nil {
+					Skip(fmt.Sprintf("GNSS event source is not available: %v", err))
+				}
 				verifyProcessRestartNoSocketErrors(fullConfig, "ts2phc")
 			})
 		})
@@ -2892,8 +2895,8 @@ var _ = Describe("["+strings.ToLower(DesiredMode.String())+"-serial]", Serial, f
 		// phase has no fixed clockClass to assert (gmCapable is not forced here,
 		// only that the clock leaves Locked/6), so the two Locked states are
 		// verified via cloud events and the degraded state via metrics.
-		Context("BC clock class recovery after upstream link outage", Ordered, ContinueOnFailure, func() {
-			const eventTimeout = pkg.TimeoutIn5Minutes
+		Context("BC clock class recovery after upstream link outage", Ordered, func() {
+			eventTimeout := pkg.EventTimeout()
 			lockedStr := strconv.Itoa(int(fbprotocol.ClockClass6))
 			lockedCC := int(fbprotocol.ClockClass6)
 			var (
@@ -6312,12 +6315,66 @@ func ptpOperatorVersionAtLeast(minVersion string) bool {
 	return !current.LessThan(want)
 }
 
+// clockClassEventIfaces extracts the interface names from a clock-class event's
+// ResourceAddress keys (/cluster/node/<node>/<iface>/master/clock-class).
+func clockClassEventIfaces(values exports.StoredEventValues) []string {
+	seen := make(map[string]struct{})
+	for key := range values {
+		parts := strings.Split(strings.Trim(key, "/"), "/")
+		for i, part := range parts {
+			if part == "master" && i > 0 {
+				seen[parts[i-1]] = struct{}{}
+				break
+			}
+		}
+	}
+	ifaces := make([]string, 0, len(seen))
+	for iface := range seen {
+		ifaces = append(ifaces, iface)
+	}
+	sort.Strings(ifaces)
+	return ifaces
+}
+
 func waitForClockClassViaEvents(subs event.Subscriptions, cc int, timeout time.Duration, since time.Time, ifaces ...string) {
 	pending := slices.Clone(ifaces)
+	// A daemon that publishes kernel interface names where the event API
+	// expects the PHC alias will never satisfy this wait. Detect it from the
+	// first event and fail after a short grace period instead of burning the
+	// full timeout, which is minutes long.
+	rawExpected := make(map[string]string, len(ifaces))
+	for _, iface := range ifaces {
+		if alias := eventIfaceAlias(iface); alias != iface {
+			rawExpected[iface] = alias
+		}
+	}
+	unexpected := make(map[string]struct{})
+	var mismatchTimer *time.Timer
+	var mismatch <-chan time.Time
+	defer func() {
+		if mismatchTimer != nil {
+			mismatchTimer.Stop()
+		}
+	}()
 	deadline := time.NewTimer(timeout)
 	defer deadline.Stop()
 	for len(pending) > 0 {
 		select {
+		case <-mismatch:
+			names := make([]string, 0, len(unexpected))
+			for name := range unexpected {
+				names = append(names, name)
+			}
+			sort.Strings(names)
+			want := make([]string, 0, len(ifaces))
+			for _, iface := range ifaces {
+				want = append(want, eventIfaceAlias(iface))
+			}
+			Fail(fmt.Sprintf(
+				"clockClass %d events use interface names [%s]; expected [%s] (PtpConfig names: [%s]). "+
+					"The daemon must publish PHC aliases in event ResourceAddress values.",
+				cc, strings.Join(names, ", "), strings.Join(want, ", "), strings.Join(ifaces, ", ")))
+			return
 		case <-deadline.C:
 			Fail(fmt.Sprintf("Timed out waiting for clockClass %d on %s via cloud events", cc, strings.Join(pending, ", ")))
 			return
@@ -6337,6 +6394,15 @@ func waitForClockClassViaEvents(subs event.Subscriptions, cc int, timeout time.D
 				}
 			}
 			if res, ok := processEvent(ptpEvent.PtpClockClassChange, ev); ok {
+				for _, observed := range clockClassEventIfaces(res.Values) {
+					if _, ok := rawExpected[observed]; ok {
+						unexpected[observed] = struct{}{}
+					}
+				}
+				if len(unexpected) > 0 && mismatchTimer == nil {
+					mismatchTimer = time.NewTimer(15 * time.Second)
+					mismatch = mismatchTimer.C
+				}
 				pending = slices.DeleteFunc(pending, func(iface string) bool {
 					raw, _ := event.ValueByInterfaceAndDataType(res.Values, eventIfaceAlias(iface), "metric")
 					if v, ok := raw.(float64); ok {
@@ -6589,7 +6655,7 @@ func startBCClockClassEvents(monitorCtx context.Context, nodeName string, replay
 			string(ptpEvent.GnssStateChange),
 			string(ptpEvent.PtpClockClassChange),
 			string(ptpEvent.PtpStateChange),
-		}, 60*time.Second)
+		}, 30*time.Second)
 		if pushErr != nil {
 			logrus.Warnf("PushInitialEvents failed: %v", pushErr)
 		} else if len(missing) > 0 {
