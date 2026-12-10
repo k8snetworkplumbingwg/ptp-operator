@@ -1,0 +1,3 @@
+repo=https://github.com/k8snetworkplumbingwg/linuxptp-daemon.git
+ref=main
+head=fe826bc0848bb7186be671d9ae547f3c7993c748
