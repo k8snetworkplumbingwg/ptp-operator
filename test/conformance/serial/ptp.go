@@ -6258,6 +6258,43 @@ func waitForClockClassViaEvent(subs event.Subscriptions, iface string, cc int, t
 	waitForClockClassViaEvents(subs, cc, timeout, time.Time{}, iface)
 }
 
+// hwPortRE matches a physical port name such as ens7f1np1. The PTP daemon
+// publishes clock-class events under the first port alias of the same NIC
+// (ens7fx), while PtpConfig and metrics use the full kernel name.
+var hwPortRE = regexp.MustCompile(`^(ens\d+)f\d+np\d+$`)
+
+// eventIfaceAlias maps a kernel interface name to the name the daemon uses in
+// cloud-event ResourceAddress values. Names that already match the netdevsim
+// scheme (ens1f0) pass through unchanged.
+func eventIfaceAlias(iface string) string {
+	if m := hwPortRE.FindStringSubmatch(iface); m != nil {
+		return m[1] + "fx"
+	}
+	return iface
+}
+
+// ptpOperatorVersionAtLeast reports whether the deployed PTP operator is at
+// least minVersion. It returns false when the version cannot be read, so a
+// version-specific assertion is skipped instead of failing the suite.
+func ptpOperatorVersionAtLeast(minVersion string) bool {
+	raw, err := ptphelper.GetPtpOperatorVersion()
+	if err != nil {
+		logrus.Warnf("Could not determine PTP operator version: %v", err)
+		return false
+	}
+	current, err := semver.NewVersion(raw)
+	if err != nil {
+		logrus.Warnf("Could not parse PTP operator version %q: %v", raw, err)
+		return false
+	}
+	want, err := semver.NewVersion(minVersion)
+	if err != nil {
+		logrus.Warnf("Could not parse minimum PTP operator version %q: %v", minVersion, err)
+		return false
+	}
+	return !current.LessThan(want)
+}
+
 func waitForClockClassViaEvents(subs event.Subscriptions, cc int, timeout time.Duration, since time.Time, ifaces ...string) {
 	pending := slices.Clone(ifaces)
 	deadline := time.NewTimer(timeout)
@@ -6284,7 +6321,7 @@ func waitForClockClassViaEvents(subs event.Subscriptions, cc int, timeout time.D
 			}
 			if res, ok := processEvent(ptpEvent.PtpClockClassChange, ev); ok {
 				pending = slices.DeleteFunc(pending, func(iface string) bool {
-					raw, _ := event.ValueByInterfaceAndDataType(res.Values, iface, "metric")
+					raw, _ := event.ValueByInterfaceAndDataType(res.Values, eventIfaceAlias(iface), "metric")
 					if v, ok := raw.(float64); ok {
 						if int(v) == cc {
 							fmt.Fprintf(GinkgoWriter, "ClockClass %d on %s observed via cloud events\n", cc, iface)
