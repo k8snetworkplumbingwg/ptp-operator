@@ -2,9 +2,9 @@ package daemon
 
 import (
 	expect "github.com/google/goexpect"
+	ptpv1 "github.com/k8snetworkplumbingwg/ptp-operator/api/v1"
 	"github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/event"
 	"github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/protocol"
-	ptpv1 "github.com/k8snetworkplumbingwg/ptp-operator/api/v1"
 )
 
 // NewTestPMCProcess creates a PMCProcess with injectable dependencies for testing.
