@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"sync"
 
-	"github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/event"
 	ptpv1 "github.com/k8snetworkplumbingwg/ptp-operator/api/v1"
+	"github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/event"
 )
 
 // Action is an enumeration for process control operations.

@@ -2,7 +2,7 @@ package daemon
 
 import (
 	"github.com/golang/glog"
-	"github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/addons"
+	mapping "github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/addons"
 	"github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/plugin"
 )
 

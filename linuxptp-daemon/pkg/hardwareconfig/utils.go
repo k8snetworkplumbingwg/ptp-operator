@@ -13,8 +13,8 @@ import (
 	"github.com/golang/glog"
 	"github.com/mdlayher/netlink"
 
-	dpll "github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/dpll-netlink"
 	ptpv2alpha1 "github.com/k8snetworkplumbingwg/ptp-operator/api/v2alpha1"
+	dpll "github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/dpll-netlink"
 )
 
 // Stable kernel UAPI constants for DPLL pin resolution via RTM_GETLINK.
