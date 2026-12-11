@@ -1214,6 +1214,12 @@ var _ = Describe("["+strings.ToLower(DesiredMode.String())+"-serial]", Serial, f
 				if fullConfig.PtpModeDiscovered != testconfig.DualNICBoundaryClockHA {
 					Skip("Test only valid for Dual NIC Boundary Clocks with phc2sys HA configuration (DualNICBCHA)")
 				}
+				// openshift_ptp_ha_profile_status ships with PTP operator 5.2. Older
+				// daemons still run the failover, so keep the log-transition checks.
+				haProfileStatusSupported := ptpOperatorVersionAtLeast("5.2")
+				if !haProfileStatusSupported {
+					logrus.Info("openshift_ptp_ha_profile_status requires PTP operator 5.2+; skipping HA profile assertions")
+				}
 
 				By("Identifying which interface phc2sys is currently using")
 				primaryPtpConfig := (*ptpv1.PtpConfig)(fullConfig.DiscoveredClockUnderTestPtpConfig)
@@ -1266,14 +1272,16 @@ var _ = Describe("["+strings.ToLower(DesiredMode.String())+"-serial]", Serial, f
 					Fail(fmt.Sprintf("Selected interface %s does not belong to the primary boundary clock config. Primary interfaces: %v", selectedInterface, primaryBCSlaveInterfaces))
 				}
 
-				By("Verifying ha_profile_status reports the primary profile ACTIVE and the secondary INACTIVE")
-				Eventually(func() error {
-					if err := metrics.CheckHAProfileStatus(primaryProfile, true, haNodeName); err != nil {
-						return err
-					}
-					return metrics.CheckHAProfileStatus(secondaryProfile, false, haNodeName)
-				}, pkg.TimeoutIn3Minutes, 5*time.Second).Should(BeNil(),
-					"primary HA profile must be ACTIVE and secondary INACTIVE while phc2sys uses the primary")
+				if haProfileStatusSupported {
+					By("Verifying ha_profile_status reports the primary profile ACTIVE and the secondary INACTIVE")
+					Eventually(func() error {
+						if err := metrics.CheckHAProfileStatus(primaryProfile, true, haNodeName); err != nil {
+							return err
+						}
+						return metrics.CheckHAProfileStatus(secondaryProfile, false, haNodeName)
+					}, pkg.TimeoutIn3Minutes, 5*time.Second).Should(BeNil(),
+						"primary HA profile must be ACTIVE and secondary INACTIVE while phc2sys uses the primary")
+				}
 
 				// Wait for some time to ensure the regex won't match the previous log entry
 				time.Sleep(2 * time.Second)
@@ -1305,14 +1313,16 @@ var _ = Describe("["+strings.ToLower(DesiredMode.String())+"-serial]", Serial, f
 					Fail(fmt.Sprintf("Selected interface %s does not belong to the secondary boundary clock config. Secondary interfaces: %v", newSelectedInterface, secondaryBCSlaveInterfaces))
 				}
 
-				By("Verifying ha_profile_status flips to the secondary profile ACTIVE after failover")
-				Eventually(func() error {
-					if err := metrics.CheckHAProfileStatus(secondaryProfile, true, haNodeName); err != nil {
-						return err
-					}
-					return metrics.CheckHAProfileStatus(primaryProfile, false, haNodeName)
-				}, pkg.TimeoutIn3Minutes, 5*time.Second).Should(BeNil(),
-					"secondary HA profile must become ACTIVE and primary INACTIVE after failover")
+				if haProfileStatusSupported {
+					By("Verifying ha_profile_status flips to the secondary profile ACTIVE after failover")
+					Eventually(func() error {
+						if err := metrics.CheckHAProfileStatus(secondaryProfile, true, haNodeName); err != nil {
+							return err
+						}
+						return metrics.CheckHAProfileStatus(primaryProfile, false, haNodeName)
+					}, pkg.TimeoutIn3Minutes, 5*time.Second).Should(BeNil(),
+						"secondary HA profile must become ACTIVE and primary INACTIVE after failover")
+				}
 
 				time.Sleep(2 * time.Second)
 				ifUpTime := time.Now()
@@ -1343,14 +1353,16 @@ var _ = Describe("["+strings.ToLower(DesiredMode.String())+"-serial]", Serial, f
 					Fail(fmt.Sprintf("Selected interface %s is not the original primary interface %s", selectedInterface, primaryInterface))
 				}
 
-				By("Verifying ha_profile_status returns to the primary profile ACTIVE after recovery")
-				Eventually(func() error {
-					if err := metrics.CheckHAProfileStatus(primaryProfile, true, haNodeName); err != nil {
-						return err
-					}
-					return metrics.CheckHAProfileStatus(secondaryProfile, false, haNodeName)
-				}, pkg.TimeoutIn3Minutes, 5*time.Second).Should(BeNil(),
-					"primary HA profile must be ACTIVE again and secondary INACTIVE after recovery")
+				if haProfileStatusSupported {
+					By("Verifying ha_profile_status returns to the primary profile ACTIVE after recovery")
+					Eventually(func() error {
+						if err := metrics.CheckHAProfileStatus(primaryProfile, true, haNodeName); err != nil {
+							return err
+						}
+						return metrics.CheckHAProfileStatus(secondaryProfile, false, haNodeName)
+					}, pkg.TimeoutIn3Minutes, 5*time.Second).Should(BeNil(),
+						"primary HA profile must be ACTIVE again and secondary INACTIVE after recovery")
+				}
 			})
 
 		})
@@ -1364,8 +1376,8 @@ var _ = Describe("["+strings.ToLower(DesiredMode.String())+"-serial]", Serial, f
 		// ptp4l won't promote itself to GM on sync loss and won't report clockClass
 		// 248. BeforeAll edits the config in place (gmCapable=1 + clockClass 248)
 		// and restores it via DeferCleanup.
-		Context("clockClass when locking PTP source on single NIC boundary clock", Ordered, ContinueOnFailure, func() {
-			const eventTimeout = pkg.TimeoutIn5Minutes
+		Context("clockClass when locking PTP source on single NIC boundary clock", Ordered, func() {
+			eventTimeout := pkg.EventTimeout()
 			freerun := ClockClassFreerun          // 248
 			locked := int(fbprotocol.ClockClass6) // 6
 			var (
@@ -1457,8 +1469,8 @@ var _ = Describe("["+strings.ToLower(DesiredMode.String())+"-serial]", Serial, f
 
 		// Dual-NIC boundary clock: after locking each PTP source, verify the
 		// clockClass via cloud events (node-level) and per-NIC via metrics.
-		Context("clockClass when locking PTP source on dual NIC boundary clock", Ordered, ContinueOnFailure, func() {
-			const eventTimeout = pkg.TimeoutIn5Minutes
+		Context("clockClass when locking PTP source on dual NIC boundary clock", Ordered, func() {
+			eventTimeout := pkg.EventTimeout()
 			freerun := ClockClassFreerun          // 248
 			locked := int(fbprotocol.ClockClass6) // 6
 			var (
@@ -1494,7 +1506,7 @@ var _ = Describe("["+strings.ToLower(DesiredMode.String())+"-serial]", Serial, f
 				monitorCtx, cancelMonitor := context.WithCancel(context.Background())
 				DeferCleanup(cancelMonitor)
 				// Bound startup without expiring the stream during later test steps.
-				startupTimer := time.AfterFunc(eventTimeout, cancelMonitor)
+				startupTimer := time.AfterFunc(pkg.EventStartupTimeout(), cancelMonitor)
 				defer startupTimer.Stop()
 				evCtx = startBCClockClassEvents(monitorCtx, nodeName, false)
 				Expect(startupTimer.Stop()).To(BeTrue(), "event monitor setup exceeded %s", eventTimeout)
@@ -2762,6 +2774,11 @@ var _ = Describe("["+strings.ToLower(DesiredMode.String())+"-serial]", Serial, f
 					fullConfig.PtpModeDiscovered != testconfig.DualNICBoundaryClock {
 					Skip("test only valid for BC and DualNICBC (not DualNICBCHA HA)")
 				}
+				// Reverse phc2sys FREERUN detection requires the 5.2 daemon and
+				// cloud-event-proxy; on 5.1 CLOCK_REALTIME stays LOCKED.
+				if !ptpOperatorVersionAtLeast("5.2") {
+					Skip("OsClockSyncState FREERUN on reverse phc2sys requires PTP operator 5.2+")
+				}
 				if !bcProfileHasNetworkDisciplinedOsClock((*ptpv1.PtpConfig)(fullConfig.DiscoveredClockUnderTestPtpConfig)) {
 					Skip("requires phc2sysOpts with -a -r for CLOCK_REALTIME reverse-sync; " +
 						"on Kind/netdevsim ensure VRT is present so run-tests.sh sets " +
@@ -2810,8 +2827,11 @@ var _ = Describe("["+strings.ToLower(DesiredMode.String())+"-serial]", Serial, f
 				}, pkg.TimeoutIn5Minutes, pkg.Timeout10Seconds).Should(Succeed(),
 					"CLOCK_REALTIME must be LOCKED before outage")
 				if evCtx.available {
-					Expect(event.PushInitialEvent(string(ptpEvent.OsClockSyncStateChange), 30*time.Second)).To(Succeed())
+					Expect(event.PushLatestInitialEvent(string(ptpEvent.OsClockSyncStateChange), 30*time.Second)).To(Succeed())
 					waitForOsClockSyncState(evCtx.ch, ptpEvent.LOCKED, pkg.TimeoutIn3Minutes)
+					// Drop any FREERUN already queued before the outage so it cannot
+					// satisfy the post-outage wait.
+					drainOsClockSyncState(evCtx.ch)
 				}
 
 				By("Taking all BC slave interfaces down to force phc2sys reverse-sync")
@@ -2866,6 +2886,40 @@ var _ = Describe("["+strings.ToLower(DesiredMode.String())+"-serial]", Serial, f
 			It("Should restart ts2phc with no socket errors after SIGTERM", func() {
 				if fullConfig.PtpModeDiscovered != testconfig.TelcoGrandMasterClock {
 					Skip("ts2phc only runs in GM configuration")
+				}
+				// The GNSS source is reported through the event consumer. Deploy it
+				// when this spec runs in isolation so a missing fixture does not
+				// skip the restart verification; only an absent GNSS source should.
+				if !event.ConsumerExists() {
+					apiVersion := ptphelper.PtpEventEnabled()
+					if apiVersion == 0 {
+						Skip("PTP events are not enabled; cannot verify the GNSS event source")
+					}
+					nodeName := fullConfig.DiscoveredClockUnderTestPod.Spec.NodeName
+					// Register cleanup before creation so a partial create (namespace
+					// created, pod not ready) is still removed.
+					DeferCleanup(func() {
+						_ = event.DeleteConsumerNamespace()
+					})
+					var createErr error
+					if apiVersion == 1 {
+						createErr = event.CreateConsumerAppWithSidecar(nodeName)
+					} else {
+						createErr = event.CreateConsumerApp(nodeName)
+					}
+					Expect(createErr).To(Succeed())
+					// v2 exposes a publisher health endpoint; v1 readiness is handled
+					// by the sidecar setup.
+					if apiVersion != 1 {
+						Expect(event.WaitForConsumerReady(nodeName)).To(Succeed())
+					}
+				}
+				gnssPresent, checkErr := event.ConsumerHasEvent(string(ptpEvent.GnssStateChange), pkg.Timeout10Seconds)
+				if checkErr != nil {
+					Fail(fmt.Sprintf("could not read consumer logs to verify the GNSS event source: %v", checkErr))
+				}
+				if !gnssPresent {
+					Skip("GNSS event source is not available")
 				}
 				verifyProcessRestartNoSocketErrors(fullConfig, "ts2phc")
 			})
@@ -2968,8 +3022,8 @@ var _ = Describe("["+strings.ToLower(DesiredMode.String())+"-serial]", Serial, f
 		// phase has no fixed clockClass to assert (gmCapable is not forced here,
 		// only that the clock leaves Locked/6), so the two Locked states are
 		// verified via cloud events and the degraded state via metrics.
-		Context("BC clock class recovery after upstream link outage", Ordered, ContinueOnFailure, func() {
-			const eventTimeout = pkg.TimeoutIn5Minutes
+		Context("BC clock class recovery after upstream link outage", Ordered, func() {
+			eventTimeout := pkg.EventTimeout()
 			lockedStr := strconv.Itoa(int(fbprotocol.ClockClass6))
 			lockedCC := int(fbprotocol.ClockClass6)
 			var (
@@ -6292,12 +6346,79 @@ func waitForClockClassViaEvent(subs event.Subscriptions, iface string, cc int, t
 	waitForClockClassViaEvents(subs, cc, timeout, time.Time{}, iface)
 }
 
+// ptpOperatorVersionAtLeast reports whether the deployed PTP operator is at
+// least minVersion. A failed lookup is not treated as a confirmed older
+// operator: IsPTPOperatorVersionAtLeast assumes the check passes when the
+// version cannot be read, so version-specific assertions still run.
+func ptpOperatorVersionAtLeast(minVersion string) bool {
+	return ptphelper.IsPTPOperatorVersionAtLeast(minVersion)
+}
+
+// clockClassEventIfaces extracts the interface names from a clock-class event's
+// ResourceAddress keys (/cluster/node/<node>/<iface>/master/clock-class).
+func clockClassEventIfaces(values exports.StoredEventValues) []string {
+	// Match the trailing /master/clock-class segment. The node name itself can
+	// be "master", so searching for the first "master" segment is ambiguous.
+	const marker = "/master/clock-class"
+	seen := make(map[string]struct{})
+	for key := range values {
+		idx := strings.LastIndex(key, marker)
+		if idx < 0 {
+			continue
+		}
+		prefix := strings.TrimSuffix(key[:idx], "/")
+		iface := prefix[strings.LastIndex(prefix, "/")+1:]
+		if iface != "" {
+			seen[iface] = struct{}{}
+		}
+	}
+	ifaces := make([]string, 0, len(seen))
+	for iface := range seen {
+		ifaces = append(ifaces, iface)
+	}
+	sort.Strings(ifaces)
+	return ifaces
+}
+
 func waitForClockClassViaEvents(subs event.Subscriptions, cc int, timeout time.Duration, since time.Time, ifaces ...string) {
 	pending := slices.Clone(ifaces)
+	// A daemon that publishes kernel interface names where the event API
+	// expects the PHC alias will never satisfy this wait. Detect it from the
+	// first event and fail after a short grace period instead of burning the
+	// full timeout, which is minutes long.
+	rawExpected := make(map[string]string, len(ifaces))
+	for _, iface := range ifaces {
+		if alias := pkg.GetAliasValue(iface); alias != iface {
+			rawExpected[iface] = alias
+		}
+	}
+	unexpected := make(map[string]struct{})
+	var mismatchTimer *time.Timer
+	var mismatch <-chan time.Time
+	defer func() {
+		if mismatchTimer != nil {
+			mismatchTimer.Stop()
+		}
+	}()
 	deadline := time.NewTimer(timeout)
 	defer deadline.Stop()
 	for len(pending) > 0 {
 		select {
+		case <-mismatch:
+			names := make([]string, 0, len(unexpected))
+			for name := range unexpected {
+				names = append(names, name)
+			}
+			sort.Strings(names)
+			want := make([]string, 0, len(ifaces))
+			for _, iface := range ifaces {
+				want = append(want, pkg.GetAliasValue(iface))
+			}
+			Fail(fmt.Sprintf(
+				"clockClass %d events use interface names [%s]; expected [%s] (PtpConfig names: [%s]). "+
+					"The daemon must publish PHC aliases in event ResourceAddress values.",
+				cc, strings.Join(names, ", "), strings.Join(want, ", "), strings.Join(ifaces, ", ")))
+			return
 		case <-deadline.C:
 			Fail(fmt.Sprintf("Timed out waiting for clockClass %d on %s via cloud events", cc, strings.Join(pending, ", ")))
 			return
@@ -6317,8 +6438,17 @@ func waitForClockClassViaEvents(subs event.Subscriptions, cc int, timeout time.D
 				}
 			}
 			if res, ok := processEvent(ptpEvent.PtpClockClassChange, ev); ok {
+				for _, observed := range clockClassEventIfaces(res.Values) {
+					if _, ok := rawExpected[observed]; ok {
+						unexpected[observed] = struct{}{}
+					}
+				}
+				if len(unexpected) > 0 && mismatchTimer == nil {
+					mismatchTimer = time.NewTimer(15 * time.Second)
+					mismatch = mismatchTimer.C
+				}
 				pending = slices.DeleteFunc(pending, func(iface string) bool {
-					raw, _ := event.ValueByInterfaceAndDataType(res.Values, iface, "metric")
+					raw, _ := event.ValueByInterfaceAndDataType(res.Values, pkg.GetAliasValue(iface), "metric")
 					if v, ok := raw.(float64); ok {
 						if int(v) == cc {
 							fmt.Fprintf(GinkgoWriter, "ClockClass %d on %s observed via cloud events\n", cc, iface)
@@ -6504,6 +6634,18 @@ func waitForOsClockSyncState(ch <-chan exports.StoredEvent, expected ptpEvent.Sy
 	}
 }
 
+// drainOsClockSyncState discards any events already queued for the subscriber
+// so a stale pre-outage state cannot satisfy a post-outage wait.
+func drainOsClockSyncState(ch <-chan exports.StoredEvent) {
+	for {
+		select {
+		case <-ch:
+		default:
+			return
+		}
+	}
+}
+
 // correlatePhc2sysReverseSync best-effort checks daemon logs for reverse-sync
 // signals after an outage. Hard assertions remain on CLOCK_REALTIME metrics/events.
 func correlatePhc2sysReverseSync(pod *v1core.Pod, since time.Time) {
@@ -6565,11 +6707,13 @@ func startBCClockClassEvents(monitorCtx context.Context, nodeName string, replay
 		ctx.available = true
 	}
 	if ctx.available && replayInitial {
+		// GNSS is not part of the BC clockClass path and is absent on a BC-only
+		// config, so requiring it stalled the replay for the whole timeout and
+		// delayed the initial clockClass/state events the wait needs.
 		missing, pushErr := event.PushInitialEvents([]string{
-			string(ptpEvent.GnssStateChange),
 			string(ptpEvent.PtpClockClassChange),
 			string(ptpEvent.PtpStateChange),
-		}, 60*time.Second)
+		}, 30*time.Second)
 		if pushErr != nil {
 			logrus.Warnf("PushInitialEvents failed: %v", pushErr)
 		} else if len(missing) > 0 {
