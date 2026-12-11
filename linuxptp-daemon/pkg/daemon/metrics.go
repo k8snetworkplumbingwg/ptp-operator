@@ -727,6 +727,9 @@ func processRestartCounter(process, cfgName string) prometheus.Counter {
 }
 
 func UpdateSynceClockQlMetrics(process, cfgName string, iface string, network_option int, device string, value int) {
+	// The event API publishes the PHC alias for these ports; keep the metric
+	// label on the same identity.
+	iface = alias.GetAlias(iface)
 	if !utils.CheckMetricSanity("SynceClockQl", process, iface) {
 		return
 	}
@@ -735,6 +738,7 @@ func UpdateSynceClockQlMetrics(process, cfgName string, iface string, network_op
 }
 
 func UpdateSynceQLMetrics(process, cfgName string, iface string, network_option int, device string, qlType string, value byte) {
+	iface = alias.GetAlias(iface)
 	if !utils.CheckMetricSanity("SynceQL", process, iface) {
 		return
 	}
@@ -746,6 +750,7 @@ func UpdateSynceQLMetrics(process, cfgName string, iface string, network_option 
 func deleteSyncEMetrics(process, configName string, relations *synce.Relations) {
 	for _, device := range relations.Devices {
 		for _, iface := range device.Ifaces {
+			iface = alias.GetAlias(iface)
 			SynceQLInfo.Delete(prometheus.Labels{
 				"process": process, "node": NodeName, "profile": configName, "iface": iface, "device": device.Name, "network_option": strconv.Itoa(device.NetworkOption), "ql_type": "SSM"})
 			SynceQLInfo.Delete(prometheus.Labels{
