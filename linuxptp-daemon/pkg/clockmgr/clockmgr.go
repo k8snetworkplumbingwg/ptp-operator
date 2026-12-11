@@ -360,8 +360,10 @@ func aliasIPCInterface(msgType, iface string) string {
 		return iface
 	}
 	switch msgType {
-	case ipc.TypeClockClass, ipc.TypePTPState, ipc.TypeGNSSState,
-		ipc.TypeSyncEState, ipc.TypeSyncEClockQuality:
+	// SyncE clock quality is tracked per port, so its event keeps the kernel
+	// name; aliasing it would collapse two ports of the same PHC into one
+	// series and the last update would overwrite the other port's value.
+	case ipc.TypeClockClass, ipc.TypePTPState, ipc.TypeGNSSState, ipc.TypeSyncEState:
 		return alias.GetAlias(iface)
 	default:
 		return iface
