@@ -386,11 +386,19 @@ for mode in "${TEST_MODES[@]}"; do
     echo "Clearing GNSS_SIM_* env for mode ${mode} (T-GM only: tgm, tgmoc, tgmbc)"
     clear_gnss_sim_env
   fi
+  mode_exit=0
   if [[ "${RUN_KIND}" == "serial" || "${RUN_KIND}" == "both" ]]; then
-    run_ginkgo_suite "${mode}" "serial" || overall_exit=1
+    run_ginkgo_suite "${mode}" "serial" || mode_exit=1
   fi
   if [[ "${RUN_KIND}" == "parallel" || "${RUN_KIND}" == "both" ]]; then
-    run_ginkgo_suite "${mode}" "parallel" || overall_exit=1
+    if [[ "${PTP_GINKGO_FAIL_FAST:-1}" != "0" && "${mode_exit}" -ne 0 ]]; then
+      echo "Skipping ${mode} parallel suite after a serial failure (PTP_GINKGO_FAIL_FAST=${PTP_GINKGO_FAIL_FAST:-1})"
+    else
+      run_ginkgo_suite "${mode}" "parallel" || mode_exit=1
+    fi
+  fi
+  if [[ "${mode_exit}" -ne 0 ]]; then
+    overall_exit=1
   fi
 done
 

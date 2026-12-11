@@ -2884,6 +2884,9 @@ var _ = Describe("["+strings.ToLower(DesiredMode.String())+"-serial]", Serial, f
 				if fullConfig.PtpModeDiscovered != testconfig.TelcoGrandMasterClock {
 					Skip("ts2phc only runs in GM configuration")
 				}
+				if !event.ConsumerExists() {
+					Skip("event consumer is not available; cannot check the GNSS event source")
+				}
 				if err := event.PushInitialEvent(string(ptpEvent.GnssStateChange), pkg.Timeout10Seconds); err != nil {
 					Skip(fmt.Sprintf("GNSS event source is not available: %v", err))
 				}
@@ -6279,38 +6282,29 @@ func waitForClockClassViaEvent(subs event.Subscriptions, iface string, cc int, t
 }
 
 // ptpOperatorVersionAtLeast reports whether the deployed PTP operator is at
-// least minVersion. It returns false when the version cannot be read, so a
-// version-specific assertion is skipped instead of failing the suite.
+// least minVersion. A failed lookup is not treated as a confirmed older
+// operator: IsPTPOperatorVersionAtLeast assumes the check passes when the
+// version cannot be read, so version-specific assertions still run.
 func ptpOperatorVersionAtLeast(minVersion string) bool {
-	raw, err := ptphelper.GetPtpOperatorVersion()
-	if err != nil {
-		logrus.Warnf("Could not determine PTP operator version: %v", err)
-		return false
-	}
-	current, err := semver.NewVersion(raw)
-	if err != nil {
-		logrus.Warnf("Could not parse PTP operator version %q: %v", raw, err)
-		return false
-	}
-	want, err := semver.NewVersion(minVersion)
-	if err != nil {
-		logrus.Warnf("Could not parse minimum PTP operator version %q: %v", minVersion, err)
-		return false
-	}
-	return !current.LessThan(want)
+	return ptphelper.IsPTPOperatorVersionAtLeast(minVersion)
 }
 
 // clockClassEventIfaces extracts the interface names from a clock-class event's
 // ResourceAddress keys (/cluster/node/<node>/<iface>/master/clock-class).
 func clockClassEventIfaces(values exports.StoredEventValues) []string {
+	// Match the trailing /master/clock-class segment. The node name itself can
+	// be "master", so searching for the first "master" segment is ambiguous.
+	const marker = "/master/clock-class"
 	seen := make(map[string]struct{})
 	for key := range values {
-		parts := strings.Split(strings.Trim(key, "/"), "/")
-		for i, part := range parts {
-			if part == "master" && i > 0 {
-				seen[parts[i-1]] = struct{}{}
-				break
-			}
+		idx := strings.LastIndex(key, marker)
+		if idx < 0 {
+			continue
+		}
+		prefix := strings.TrimSuffix(key[:idx], "/")
+		iface := prefix[strings.LastIndex(prefix, "/")+1:]
+		if iface != "" {
+			seen[iface] = struct{}{}
 		}
 	}
 	ifaces := make([]string, 0, len(seen))
