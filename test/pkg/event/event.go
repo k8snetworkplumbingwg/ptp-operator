@@ -600,7 +600,7 @@ func GetCloudEventProxyImageFromPod() (image string, err error) {
 func MonitorPodLogsRegex(ctx context.Context) (term chan bool, err error) {
 	count := int64(0)
 	opts := corev1.PodLogOptions{Container: ConsumerContainerName, Follow: true, TailLines: &count}
-	term, start, err := preparePodLogsRegexMonitor(ctx, opts)
+	term, start, err := preparePodLogsRegexMonitor(ctx, opts, time.Time{})
 	if err != nil {
 		return nil, err
 	}
@@ -615,10 +615,10 @@ func MonitorPodLogsRegex(ctx context.Context) (term chan bool, err error) {
 func MonitorPodLogsRegexSince(ctx context.Context, since time.Time) (term chan bool, start chan struct{}, err error) {
 	sinceMeta := metav1.NewTime(since)
 	opts := corev1.PodLogOptions{Container: ConsumerContainerName, Follow: true, SinceTime: &sinceMeta}
-	return preparePodLogsRegexMonitor(ctx, opts)
+	return preparePodLogsRegexMonitor(ctx, opts, since)
 }
 
-func preparePodLogsRegexMonitor(ctx context.Context, opts corev1.PodLogOptions) (term chan bool, start chan struct{}, err error) {
+func preparePodLogsRegexMonitor(ctx context.Context, opts corev1.PodLogOptions, minEventTime time.Time) (term chan bool, start chan struct{}, err error) {
 	namespace := ConsumerNamespace
 	podName := ConsumerPodName
 	regex := `received event ({.*})`
@@ -649,7 +649,16 @@ func preparePodLogsRegexMonitor(ctx context.Context, opts corev1.PodLogOptions) 
 				if len(matches) > 0 {
 					aStoredEvent, eType, err := createStoredEvent([]byte(matches[0][1]))
 					if err == nil {
-						PubSub.Publish(eType, aStoredEvent)
+						// SinceTime drops fractional seconds, so a replayed line can
+						// predate the seed. Drop those events before publishing; the
+						// seed itself was already published by the caller.
+						stale := false
+						if ts, ok := EventTime(aStoredEvent); ok && ts.Before(minEventTime) {
+							stale = true
+						}
+						if !stale {
+							PubSub.Publish(eType, aStoredEvent)
+						}
 					} else {
 						logrus.Infof("received error in  MonitorPodLogsRegex %s", err)
 					}

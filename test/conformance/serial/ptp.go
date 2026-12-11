@@ -2891,12 +2891,28 @@ var _ = Describe("["+strings.ToLower(DesiredMode.String())+"-serial]", Serial, f
 				// when this spec runs in isolation so a missing fixture does not
 				// skip the restart verification; only an absent GNSS source should.
 				if !event.ConsumerExists() {
+					apiVersion := ptphelper.PtpEventEnabled()
+					if apiVersion == 0 {
+						Skip("PTP events are not enabled; cannot verify the GNSS event source")
+					}
 					nodeName := fullConfig.DiscoveredClockUnderTestPod.Spec.NodeName
-					Expect(event.CreateConsumerApp(nodeName)).To(Succeed())
+					// Register cleanup before creation so a partial create (namespace
+					// created, pod not ready) is still removed.
 					DeferCleanup(func() {
-						Expect(event.DeleteConsumerNamespace()).To(Succeed())
+						_ = event.DeleteConsumerNamespace()
 					})
-					Expect(event.WaitForConsumerReady(nodeName)).To(Succeed())
+					var createErr error
+					if apiVersion == 1 {
+						createErr = event.CreateConsumerAppWithSidecar(nodeName)
+					} else {
+						createErr = event.CreateConsumerApp(nodeName)
+					}
+					Expect(createErr).To(Succeed())
+					// v2 exposes a publisher health endpoint; v1 readiness is handled
+					// by the sidecar setup.
+					if apiVersion != 1 {
+						Expect(event.WaitForConsumerReady(nodeName)).To(Succeed())
+					}
 				}
 				gnssPresent, checkErr := event.ConsumerHasEvent(string(ptpEvent.GnssStateChange), pkg.Timeout10Seconds)
 				if checkErr != nil {
