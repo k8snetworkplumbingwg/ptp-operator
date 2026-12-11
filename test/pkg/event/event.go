@@ -25,6 +25,7 @@ import (
 	chanpubsub "github.com/redhat-cne/channel-pubsub"
 	exports "github.com/redhat-cne/ptp-listener-exports"
 	cneevent "github.com/redhat-cne/sdk-go/pkg/event"
+	sdktypes "github.com/redhat-cne/sdk-go/pkg/types"
 	"github.com/sirupsen/logrus"
 	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
@@ -770,6 +771,11 @@ func EventTime(ev exports.StoredEvent) (time.Time, bool) {
 		if t != nil && !t.IsZero() {
 			return *t, true
 		}
+	case *sdktypes.Timestamp:
+		// API v1 stores the timestamp as the SDK type.
+		if t != nil && !t.Time.IsZero() {
+			return t.Time, true
+		}
 	case string:
 		for _, layout := range []string{time.RFC3339Nano, time.RFC3339} {
 			if parsed, err := time.Parse(layout, t); err == nil {
@@ -792,6 +798,11 @@ func ConsumerHasEvent(eventType string, timeout time.Duration) (bool, error) {
 	for {
 		_, found, err := latestEventFromLogs(ctx, ConsumerNamespace, ConsumerPodName, &opts, r, eventType)
 		if err != nil {
+			// A read that is still pending when the availability window expires
+			// means "not seen", not a hard failure; keep real errors otherwise.
+			if ctx.Err() != nil {
+				return false, nil
+			}
 			return false, err
 		}
 		if found {
