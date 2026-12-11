@@ -6673,8 +6673,10 @@ func startBCClockClassEvents(monitorCtx context.Context, nodeName string, replay
 		ctx.available = true
 	}
 	if ctx.available && replayInitial {
+		// GNSS is not part of the BC clockClass path and is absent on a BC-only
+		// config, so requiring it stalled the replay for the whole timeout and
+		// delayed the initial clockClass/state events the wait needs.
 		missing, pushErr := event.PushInitialEvents([]string{
-			string(ptpEvent.GnssStateChange),
 			string(ptpEvent.PtpClockClassChange),
 			string(ptpEvent.PtpStateChange),
 		}, 30*time.Second)
