@@ -2829,6 +2829,9 @@ var _ = Describe("["+strings.ToLower(DesiredMode.String())+"-serial]", Serial, f
 				if evCtx.available {
 					Expect(event.PushLatestInitialEvent(string(ptpEvent.OsClockSyncStateChange), 30*time.Second)).To(Succeed())
 					waitForOsClockSyncState(evCtx.ch, ptpEvent.LOCKED, pkg.TimeoutIn3Minutes)
+					// Drop any FREERUN already queued before the outage so it cannot
+					// satisfy the post-outage wait.
+					drainOsClockSyncState(evCtx.ch)
 				}
 
 				By("Taking all BC slave interfaces down to force phc2sys reverse-sync")
@@ -2884,11 +2887,23 @@ var _ = Describe("["+strings.ToLower(DesiredMode.String())+"-serial]", Serial, f
 				if fullConfig.PtpModeDiscovered != testconfig.TelcoGrandMasterClock {
 					Skip("ts2phc only runs in GM configuration")
 				}
+				// The GNSS source is reported through the event consumer. Deploy it
+				// when this spec runs in isolation so a missing fixture does not
+				// skip the restart verification; only an absent GNSS source should.
 				if !event.ConsumerExists() {
-					Skip("event consumer is not available; cannot check the GNSS event source")
+					nodeName := fullConfig.DiscoveredClockUnderTestPod.Spec.NodeName
+					Expect(event.CreateConsumerApp(nodeName)).To(Succeed())
+					DeferCleanup(func() {
+						Expect(event.DeleteConsumerNamespace()).To(Succeed())
+					})
+					Expect(event.WaitForConsumerReady(nodeName)).To(Succeed())
 				}
-				if err := event.PushInitialEvent(string(ptpEvent.GnssStateChange), pkg.Timeout10Seconds); err != nil {
-					Skip(fmt.Sprintf("GNSS event source is not available: %v", err))
+				gnssPresent, checkErr := event.ConsumerHasEvent(string(ptpEvent.GnssStateChange), pkg.Timeout10Seconds)
+				if checkErr != nil {
+					Fail(fmt.Sprintf("could not read consumer logs to verify the GNSS event source: %v", checkErr))
+				}
+				if !gnssPresent {
+					Skip("GNSS event source is not available")
 				}
 				verifyProcessRestartNoSocketErrors(fullConfig, "ts2phc")
 			})
@@ -6565,6 +6580,18 @@ func waitForOsClockSyncState(ch <-chan exports.StoredEvent, expected ptpEvent.Sy
 				fmt.Fprintf(GinkgoWriter, "OsClockSyncStateChange %s verified via Event API\n", expected)
 				return
 			}
+		}
+	}
+}
+
+// drainOsClockSyncState discards any events already queued for the subscriber
+// so a stale pre-outage state cannot satisfy a post-outage wait.
+func drainOsClockSyncState(ch <-chan exports.StoredEvent) {
+	for {
+		select {
+		case <-ch:
+		default:
+			return
 		}
 	}
 }

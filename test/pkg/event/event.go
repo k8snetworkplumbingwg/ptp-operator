@@ -594,27 +594,44 @@ func GetCloudEventProxyImageFromPod() (image string, err error) {
 	return image, fmt.Errorf("could find a cloud-event-proxy sidecar in ptp-daemon pods, cannot get cloud-event-proxy image")
 }
 
-// MonitorPodLogsRegex opens a consumer log stream and publishes matching events.
-// The context controls both stream setup and the lifetime of the request.
+// MonitorPodLogsRegex follows the consumer log and publishes "received event"
+// lines to the PubSub as they arrive. The context controls both stream setup
+// and the lifetime of the request.
 func MonitorPodLogsRegex(ctx context.Context) (term chan bool, err error) {
+	count := int64(0)
+	opts := corev1.PodLogOptions{Container: ConsumerContainerName, Follow: true, TailLines: &count}
+	term, start, err := preparePodLogsRegexMonitor(ctx, opts)
+	if err != nil {
+		return nil, err
+	}
+	close(start)
+	return term, nil
+}
+
+// MonitorPodLogsRegexSince opens a follow stream that replays from since. It
+// returns a start channel; the caller should publish the seed first and then
+// close start. That keeps the seed from being published after a newer live
+// event while the stream still covers one continuous log range.
+func MonitorPodLogsRegexSince(ctx context.Context, since time.Time) (term chan bool, start chan struct{}, err error) {
+	sinceMeta := metav1.NewTime(since)
+	opts := corev1.PodLogOptions{Container: ConsumerContainerName, Follow: true, SinceTime: &sinceMeta}
+	return preparePodLogsRegexMonitor(ctx, opts)
+}
+
+func preparePodLogsRegexMonitor(ctx context.Context, opts corev1.PodLogOptions) (term chan bool, start chan struct{}, err error) {
 	namespace := ConsumerNamespace
 	podName := ConsumerPodName
-	containerName := ConsumerContainerName
 	regex := `received event ({.*})`
-	count := int64(0)
-	podLogOptions := corev1.PodLogOptions{
-		Container: containerName,
-		Follow:    true,
-		TailLines: &count,
-	}
-	podLogRequest := testclient.Client.CoreV1().Pods(namespace).GetLogs(podName, &podLogOptions)
+	podLogRequest := testclient.Client.CoreV1().Pods(namespace).GetLogs(podName, &opts)
 	stream, err := podLogRequest.Stream(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("could not retrieve log in ns=%s pod=%s: %w", namespace, podName, err)
+		return nil, nil, fmt.Errorf("could not retrieve log in ns=%s pod=%s: %w", namespace, podName, err)
 	}
 	term = make(chan bool)
+	start = make(chan struct{})
 	go func() {
 		defer stream.Close()
+		<-start
 		scanner := bufio.NewScanner(stream)
 		for scanner.Scan() {
 
@@ -645,7 +662,7 @@ func MonitorPodLogsRegex(ctx context.Context) (term chan bool, err error) {
 		}
 	}()
 
-	return term, nil
+	return term, start, nil
 }
 
 // consumerPushedEventMarker is the log line the consumer app writes for each
@@ -682,18 +699,17 @@ func PushInitialEvent(eventType string, timeout time.Duration) error {
 // ConsumerExists reports whether the event consumer pod is present. Tests use
 // it to distinguish a missing fixture from a missing event source.
 func ConsumerExists() bool {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
 	_, err := testclient.Client.CoreV1().Pods(ConsumerNamespace).Get(
-		context.Background(), ConsumerPodName, metav1.GetOptions{})
+		ctx, ConsumerPodName, metav1.GetOptions{})
 	return err == nil
 }
 
-// PushLatestInitialEvent publishes the newest CurrentState event of the given
-// type found in the consumer log tail, polling until it appears or timeout
-// expires. PushInitialEvent publishes the first matching replayed line, which
-// can be an older state that happens to match while the consumer currently
-// reports a different value; selecting the newest match avoids accepting that
-// stale value for a current-state check.
-func PushLatestInitialEvent(eventType string, timeout time.Duration) error {
+// LatestInitialEvent returns the newest CurrentState event of the given type
+// found in the consumer log tail, polling until it appears or timeout expires.
+// It does not publish the event.
+func LatestInitialEvent(eventType string, timeout time.Duration) (exports.StoredEvent, error) {
 	namespace := ConsumerNamespace
 	podName := ConsumerPodName
 	containerName := ConsumerContainerName
@@ -708,15 +724,73 @@ func PushLatestInitialEvent(eventType string, timeout time.Duration) error {
 		latest, found, err := latestEventFromLogs(ctx, namespace, podName, &opts, r, eventType)
 		if err != nil {
 			// A missing fixture does not resolve by waiting; report it directly.
-			return err
+			return exports.StoredEvent{}, err
 		}
 		if found {
-			PubSub.Publish(eventType, latest)
-			return nil
+			return latest, nil
 		}
 		select {
 		case <-ctx.Done():
-			return fmt.Errorf("no %s event found in the last %d consumer log lines within %s", eventType, tailLines, timeout)
+			return exports.StoredEvent{}, fmt.Errorf("no %s event found in the last %d consumer log lines within %s", eventType, tailLines, timeout)
+		case <-time.After(time.Second):
+		}
+	}
+}
+
+// PushLatestInitialEvent publishes the newest CurrentState event of the given
+// type found in the consumer log tail, polling until it appears or timeout
+// expires. PushInitialEvent publishes the first matching replayed line, which
+// can be an older state that happens to match while the consumer currently
+// reports a different value; selecting the newest match avoids accepting that
+// stale value for a current-state check.
+func PushLatestInitialEvent(eventType string, timeout time.Duration) error {
+	latest, err := LatestInitialEvent(eventType, timeout)
+	if err != nil {
+		return err
+	}
+	PubSub.Publish(eventType, latest)
+	return nil
+}
+
+// EventTime returns the timestamp carried by a stored event.
+func EventTime(ev exports.StoredEvent) (time.Time, bool) {
+	switch t := ev[exports.EventTimeStamp].(type) {
+	case time.Time:
+		return t, !t.IsZero()
+	case *time.Time:
+		if t != nil && !t.IsZero() {
+			return *t, true
+		}
+	case string:
+		for _, layout := range []string{time.RFC3339Nano, time.RFC3339} {
+			if parsed, err := time.Parse(layout, t); err == nil {
+				return parsed, true
+			}
+		}
+	}
+	return time.Time{}, false
+}
+
+// ConsumerHasEvent reports whether the consumer has logged an event of the
+// given type in its current log tail, polling until timeout. It does not
+// publish anything, so it is safe to use as a pure availability check.
+func ConsumerHasEvent(eventType string, timeout time.Duration) (bool, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	tailLines := int64(5000)
+	opts := corev1.PodLogOptions{Container: ConsumerContainerName, TailLines: &tailLines}
+	r := regexp.MustCompile(`(?:Got CurrentState: |received event )({.*})`)
+	for {
+		_, found, err := latestEventFromLogs(ctx, ConsumerNamespace, ConsumerPodName, &opts, r, eventType)
+		if err != nil {
+			return false, err
+		}
+		if found {
+			return true, nil
+		}
+		select {
+		case <-ctx.Done():
+			return false, nil
 		case <-time.After(time.Second):
 		}
 	}
