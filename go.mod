@@ -146,3 +146,5 @@ replace (
 	github.com/openshift/api => github.com/openshift/api v0.0.0-20260805215214-cfb63858e9d7
 	github.com/openshift/client-go => github.com/openshift/client-go v0.0.0-20260108185524-48f4ccfc4e13
 )
+
+replace github.com/redhat-cne/l2discovery-lib => github.com/nocturnalastro/l2discovery-lib v0.0.0-20261208004740-06843d621406
