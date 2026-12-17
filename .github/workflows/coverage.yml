@@ -1,4 +1,5 @@
 name: "Coverage Quality Gate"
+
 on:
   push:
     branches: [ main ]
