@@ -11,6 +11,14 @@ endif
 # - use environment variables to overwrite this value (e.g export VERSION=0.0.2)
 VERSION ?= 5.1
 
+# SECURED is the deployment switch for mTLS and TokenReview.
+# Preserve ENABLE_EVENT_AUTH for existing callers that omit SECURED.
+ifneq ($(origin SECURED),undefined)
+override ENABLE_EVENT_AUTH := $(if $(filter true,$(SECURED)),true,false)
+else
+ENABLE_EVENT_AUTH ?= false
+endif
+
 # CHANNELS define the bundle channels used in the bundle.
 # Add a new line here if you would like to change its default config. (E.g CHANNELS = "preview,fast,stable")
 # To re-generate a bundle for other specific channels without changing the standard setup, you can:
@@ -152,7 +160,7 @@ run: manifests generate fmt vet ## Run a controller from your host.
 	go run ./main.go
 
 docker-build: #test ## Build docker image with the manager.
-	$(CONTAINER_TOOL) build $(BUILDARCH) -t ${IMG} .
+	$(CONTAINER_TOOL) build $(BUILDARCH) -f build/Containerfile -t ${IMG} .
 
 docker-push: ## Push docker image with the manager.
 	$(CONTAINER_TOOL) push ${IMG}
@@ -203,6 +211,9 @@ endif
 	(cd config/manager && $(KUSTOMIZE) edit set image controller=${IMG}); \
 	$(call kustomize_build,default) | $(call APPLY_CMD,deploy-default); \
 	$(call kustomize_build,custom) | $(call APPLY_CMD,deploy-custom)
+
+deploy-secured: ## Deploy with mTLS and TokenReview enabled on the event publisher.
+	$(MAKE) deploy SECURED=true
 
 undeploy: ## Undeploy controller from the K8s cluster specified in ~/.kube/config. Set FREE_RUN=1 to render to FREE_RUN_DIR instead of deleting.
 ifeq ($(FREE_RUN),1)
@@ -261,8 +272,8 @@ endif
 ENV_YAML_BACKUP := config/manager/env.yaml.bak
 
 .PHONY: update-env-yaml
-update-env-yaml: ## Update config/manager/env.yaml with image variables if provided (creates backup)
-	@if [ -n "$(LINUXPTP_DAEMON_IMAGE)$(KUBE_RBAC_PROXY_IMAGE)$(SIDECAR_EVENT_IMAGE)$(EVENT_PROXY_IMAGE)" ]; then \
+update-env-yaml: ## Update config/manager/env.yaml with image and event authentication settings.
+	@if [ -n "$(LINUXPTP_DAEMON_IMAGE)$(KUBE_RBAC_PROXY_IMAGE)$(SIDECAR_EVENT_IMAGE)$(ENABLE_EVENT_AUTH)" ]; then \
 		cp config/manager/env.yaml $(ENV_YAML_BACKUP); \
 		if [ -n "$(LINUXPTP_DAEMON_IMAGE)" ]; then \
 			if [ "$(OS)" = "Darwin" ]; then \
@@ -284,6 +295,11 @@ update-env-yaml: ## Update config/manager/env.yaml with image variables if provi
 			else \
 				sed -i '/- name: SIDECAR_EVENT_IMAGE$$/,/value:/s|value: ".*"|value: "$(SIDECAR_EVENT_IMAGE)"|' config/manager/env.yaml; \
 			fi; \
+		fi; \
+		if [ "$(OS)" = "Darwin" ]; then \
+			sed -i '' '/- name: ENABLE_EVENT_AUTH$$/,/value:/s|value: ".*"|value: "$(ENABLE_EVENT_AUTH)"|' config/manager/env.yaml; \
+		else \
+			sed -i '/- name: ENABLE_EVENT_AUTH$$/,/value:/s|value: ".*"|value: "$(ENABLE_EVENT_AUTH)"|' config/manager/env.yaml; \
 		fi; \
 	fi
 
