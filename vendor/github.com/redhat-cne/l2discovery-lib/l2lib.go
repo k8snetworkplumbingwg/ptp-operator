@@ -232,45 +232,73 @@ func (config *L2DiscoveryConfig) GetL2DiscoveryConfig(ptpInterfacesOnly, allIFs,
 
 // Resets the L2 configuration
 func (config *L2DiscoveryConfig) reset() {
-	GlobalL2DiscoveryConfig.PtpIfList = []*exports.PtpIf{}
-	GlobalL2DiscoveryConfig.L2DiscoveryPods = make(map[string]*v1core.Pod)
-	GlobalL2DiscoveryConfig.ClusterMacs = make(map[exports.IfClusterIndex]string)
-	GlobalL2DiscoveryConfig.ClusterIndexes = make(map[string]exports.IfClusterIndex)
-	GlobalL2DiscoveryConfig.ClusterMacToInt = make(map[string]int)
-	GlobalL2DiscoveryConfig.ClusterIndexToInt = make(map[exports.IfClusterIndex]int)
-	GlobalL2DiscoveryConfig.ClusterIndexes = make(map[string]exports.IfClusterIndex)
-	GlobalL2DiscoveryConfig.PtpIfListUnfiltered = make(map[string]*exports.PtpIf)
+	config.PtpIfList = []*exports.PtpIf{}
+	config.L2DiscoveryPods = make(map[string]*v1core.Pod)
+	config.ClusterMacs = make(map[exports.IfClusterIndex]string)
+	config.ClusterIndexes = make(map[string]exports.IfClusterIndex)
+	config.ClusterMacToInt = make(map[string]int)
+	config.ClusterIndexToInt = make(map[exports.IfClusterIndex]int)
+	config.ClusterIndexes = make(map[string]exports.IfClusterIndex)
+	config.PtpIfListUnfiltered = make(map[string]*exports.PtpIf)
 }
 
-// Discovers the L2 connectivity using l2discovery daemonset
-func (config *L2DiscoveryConfig) DiscoverL2Connectivity(ptpInterfacesOnly, allIFs, useContainerCmds bool, l2DiscoveryImage string) error {
-	GlobalL2DiscoveryConfig.reset()
-	GlobalL2DiscoveryConfig.InitSkippedInterfaces()
-	// initializes clusterwide ptp interfaces
-	var err error
-	// Create L2 discovery daemonset
-	config.L2DsMode = StringToL2Mode(os.Getenv("L2_DAEMONSET"))
-	if config.L2DsMode == Managed {
-		dummyMap := map[string]string{}
-		env := []v1core.EnvVar{}
-		if allIFs {
-			env = append(env, v1core.EnvVar{Name: "L2DISCOVERY_ALLIFS", Value: "true"})
-		}
-		if useContainerCmds {
-			env = append(env, v1core.EnvVar{Name: "L2DISCOVERY_USECONTAINERCMDS", Value: "true"})
-		}
-		_, err = daemonsets.CreateDaemonSet(L2DiscoveryDsName, L2DiscoveryNsName, L2DiscoveryContainerName, l2DiscoveryImage, dummyMap, env, timeoutDaemon,
-			L2ContainerCPUReq, L2ContainerCPULim, L2ContainerMemReq, L2ContainerMemLim)
-		if err != nil {
-			return fmt.Errorf("error creating l2 discovery daemonset, err=%s", err)
+func createDiscoveryDaemonSet(allIFs, useContainerCmds bool, image string) (*v1core.PodList, error) {
+	var env []v1core.EnvVar
+	if allIFs {
+		env = append(env, v1core.EnvVar{Name: "L2DISCOVERY_ALLIFS", Value: "true"})
+	}
+	if useContainerCmds {
+		env = append(env, v1core.EnvVar{Name: "L2DISCOVERY_USECONTAINERCMDS", Value: "true"})
+	}
+	pods, err := daemonsets.CreateDaemonSet(L2DiscoveryDsName, L2DiscoveryNsName, L2DiscoveryContainerName, image, nil, env, timeoutDaemon,
+		L2ContainerCPUReq, L2ContainerCPULim, L2ContainerMemReq, L2ContainerMemLim)
+	if err != nil {
+		return nil, fmt.Errorf("error creating l2 discovery daemonset: %w", err)
+	}
+	return pods, nil
+}
+
+// StartDiscovery opens a session for reading topology snapshots.
+// The caller must close the session when it is done reading.
+func StartDiscovery(ctx context.Context, ptpInterfacesOnly, allIFs, useContainerCmds bool, image string) (*DiscoverySession, error) {
+	session, err := startDiscovery(allIFs, useContainerCmds, image)
+	if err != nil {
+		return nil, err
+	}
+	if err := session.initReports(ctx, ptpInterfacesOnly); err != nil {
+		session.Close()
+		return nil, err
+	}
+	return session, nil
+}
+
+func startDiscovery(allIFs, useContainerCmds bool, image string) (*DiscoverySession, error) {
+	session := &DiscoverySession{mode: StringToL2Mode(os.Getenv("L2_DAEMONSET"))}
+	if session.mode == Managed {
+		if _, err := createDiscoveryDaemonSet(allIFs, useContainerCmds, image); err != nil {
+			session.Close()
+			return nil, err
 		}
 	}
+	return session, nil
+}
+
+// DiscoverL2Connectivity reads the reported topology in one discovery session.
+func (config *L2DiscoveryConfig) DiscoverL2Connectivity(ptpInterfacesOnly, allIFs, useContainerCmds bool, image string) error {
+	session, err := startDiscovery(allIFs, useContainerCmds, image)
+	if err != nil {
+		return err
+	}
+	defer session.Close()
+
+	config.reset()
+	config.InitSkippedInterfaces()
+	config.L2DsMode = session.mode
 	// Sleep a short time to allow discovery to happen (first report after 5s)
 	time.Sleep(L2DiscoveryDuration)
 	// Get the L2 topology pods
-	err = GlobalL2DiscoveryConfig.getL2TopologyDiscoveryPods()
-	if err != nil {
-		return fmt.Errorf("could not get l2 discovery pods, err=%s", err)
+	if err := config.getL2TopologyDiscoveryPods(); err != nil {
+		return fmt.Errorf("could not get l2 discovery pods: %w", err)
 	}
 	// Retry getL2Disc up to L2DiscoveryRetries times
 	for attempt := 1; attempt <= L2DiscoveryRetries; attempt++ {
@@ -287,19 +315,7 @@ func (config *L2DiscoveryConfig) DiscoverL2Connectivity(ptpInterfacesOnly, allIF
 	if err != nil {
 		logrus.Errorf("failed to get l2 discovery data after %d attempts, err=%s", L2DiscoveryRetries, err)
 	}
-	// Delete L2 discovery daemonset
-	if config.L2DsMode == Managed {
-		err = daemonsets.DeleteNamespaceIfPresent(L2DiscoveryNsName)
-		if err != nil {
-			logrus.Errorf("error deleting l2 discovery namespace, err=%s", err)
-		}
-	}
-	// Create a graph from the discovered data
-	err = config.createL2InternalGraph(ptpInterfacesOnly)
-	if err != nil {
-		return err
-	}
-	return nil
+	return config.createL2InternalGraph(ptpInterfacesOnly)
 }
 
 // Print database with all NICs
@@ -320,41 +336,47 @@ func (config *L2DiscoveryConfig) PrintAllNICs() {
 
 // Gets the latest topology reports from the l2discovery pods
 func (config *L2DiscoveryConfig) getL2Disc(ptpInterfacesOnly bool) error {
+	reports := make(map[string]string, len(config.L2DiscoveryPods))
+	for node, pod := range config.L2DiscoveryPods {
+		log, err := pods.GetLog(pod, pod.Spec.Containers[0].Name)
+		if err != nil {
+			return fmt.Errorf("failed to get logs for pod %s on node %s: %w", pod.Name, node, err)
+		}
+		report, err := latestReport(log)
+		if err != nil {
+			return fmt.Errorf("pod %s on node %s: %w", pod.Name, node, err)
+		}
+		reports[node] = report
+	}
+	return config.decodeReports(reports, ptpInterfacesOnly)
+}
+
+func latestReport(log string) (string, error) {
+	const marker = "JSON_REPORT"
+	index := strings.LastIndex(log, marker)
+	if index < 0 {
+		return "", fmt.Errorf("no JSON_REPORT found in pod logs")
+	}
+	report, _, _ := strings.Cut(log[index+len(marker):], "\n")
+	return report, nil
+}
+
+func (config *L2DiscoveryConfig) decodeReports(reports map[string]string, ptpInterfacesOnly bool) error {
 	config.DiscoveryMap = make(map[string]map[string]map[string]*exports.Neighbors)
 	index := 0
-	keys := make([]string, 0, len(config.L2DiscoveryPods))
-
-	for k := range config.L2DiscoveryPods {
-		keys = append(keys, k)
+	keys := make([]string, 0, len(reports))
+	for node := range reports {
+		keys = append(keys, node)
 	}
 	sort.Strings(keys)
-
-	for _, k := range keys {
-		podLogs, err := pods.GetLog(config.L2DiscoveryPods[k], config.L2DiscoveryPods[k].Spec.Containers[0].Name)
-		if err != nil {
-			return fmt.Errorf("failed to get logs for pod %s on node %s: %w", config.L2DiscoveryPods[k].Name, config.L2DiscoveryPods[k].Spec.NodeName, err)
+	for _, node := range keys {
+		var report map[string]map[string]*exports.Neighbors
+		if err := json.Unmarshal([]byte(reports[node]), &report); err != nil {
+			return fmt.Errorf("invalid discovery report from %s: %w", node, err)
 		}
-		indexReport := strings.LastIndex(podLogs, "JSON_REPORT")
-		if indexReport == -1 {
-			return fmt.Errorf("no JSON_REPORT found in pod logs for pod %s on node %s", config.L2DiscoveryPods[k].Name, config.L2DiscoveryPods[k].Spec.NodeName)
-		}
-		report := strings.Split(strings.Split(podLogs[indexReport:], `\n`)[0], "JSON_REPORT")[1]
-		var discDataPerNode map[string]map[string]*exports.Neighbors
-		if err := json.Unmarshal([]byte(report), &discDataPerNode); err != nil {
-			return err
-		}
-		jsonData, err := json.MarshalIndent(discDataPerNode, "", "  ")
-		if err != nil {
-			return err
-		}
-		// print the formatted json data
-		logrus.Tracef("key= %s discDataPerNode: %s", k, string(jsonData))
-		if _, ok := config.DiscoveryMap[config.L2DiscoveryPods[k].Spec.NodeName]; !ok {
-			config.DiscoveryMap[config.L2DiscoveryPods[k].Spec.NodeName] = make(map[string]map[string]*exports.Neighbors)
-		}
-		config.DiscoveryMap[config.L2DiscoveryPods[k].Spec.NodeName] = discDataPerNode
-
-		config.createMaps(discDataPerNode, config.L2DiscoveryPods[k].Spec.NodeName, &index, ptpInterfacesOnly)
+		logrus.Tracef("key= %s discDataPerNode: %s", node, reports[node])
+		config.DiscoveryMap[node] = report
+		config.createMaps(report, node, &index, ptpInterfacesOnly)
 	}
 	config.MaxL2GraphSize = index
 	return nil
@@ -362,18 +384,18 @@ func (config *L2DiscoveryConfig) getL2Disc(ptpInterfacesOnly bool) error {
 
 // Creates the Main topology graph
 func (config *L2DiscoveryConfig) createL2InternalGraph(ptpInterfacesOnly bool) error {
-	GlobalL2DiscoveryConfig.L2ConnectivityMap = graph.New(config.MaxL2GraphSize)
-	keys := make([]string, 0, len(config.L2DiscoveryPods))
+	config.L2ConnectivityMap = graph.New(config.MaxL2GraphSize)
+	keys := make([]string, 0, len(config.DiscoveryMap))
 
-	for k := range config.L2DiscoveryPods {
+	for k := range config.DiscoveryMap {
 		keys = append(keys, k)
 	}
 	sort.Strings(keys)
 
 	for _, k := range keys {
-		for iface, ifaceMap := range config.DiscoveryMap[config.L2DiscoveryPods[k].Spec.NodeName][ExperimentalEthertype] {
+		for iface, ifaceMap := range config.DiscoveryMap[k][ExperimentalEthertype] {
 			for mac := range ifaceMap.Remote {
-				if v, ok := config.ClusterIndexToInt[exports.IfClusterIndex{InterfaceName: iface, NodeName: config.L2DiscoveryPods[k].Spec.NodeName}]; ok {
+				if v, ok := config.ClusterIndexToInt[exports.IfClusterIndex{InterfaceName: iface, NodeName: k}]; ok {
 					if w, ok := config.ClusterMacToInt[mac]; ok {
 						if ptpInterfacesOnly &&
 							(strings.Contains(config.PtpIfList[v].IfPci.Description, "Virtual") ||
