@@ -1,0 +1,13 @@
+{
+  "base": "55a4cac390bb64a4af2ea823338ab23b3b855f6b",
+  "method": "subtree",
+  "sources": [
+    {
+      "name": "linuxptp-daemon",
+      "repo": "https://github.com/k8snetworkplumbingwg/linuxptp-daemon.git",
+      "ref": "main",
+      "head": "fe826bc0848bb7186be671d9ae547f3c7993c748",
+      "method": "subtree"
+    }
+  ]
+}

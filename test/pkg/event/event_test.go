@@ -2,11 +2,12 @@ package event
 
 import (
 	"fmt"
-	exports "github.com/redhat-cne/ptp-listener-exports"
-	sdktypes "github.com/redhat-cne/sdk-go/pkg/types"
 	"reflect"
 	"testing"
 	"time"
+
+	exports "github.com/redhat-cne/ptp-listener-exports"
+	sdktypes "github.com/redhat-cne/sdk-go/pkg/types"
 )
 
 func Test_compositeEventKey(t *testing.T) {
