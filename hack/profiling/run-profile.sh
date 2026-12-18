@@ -4,7 +4,7 @@
 # profiling of linuxptp-daemon + cloud-event-proxy for a chosen PTP clock role.
 #
 # Targets (--target or TARGET; default netdevsim):
-#   netdevsim  kind + netdevsim cluster (scripts/run-on-vm.sh). For tgm, deploys
+#   netdevsim  kind + netdevsim cluster (hack/run-on-vm.sh). For tgm, deploys
 #              gnss-sim and sets the GNSS_SIM_* env that switches the suite's
 #              T-GM setup to the simulator.
 #   cluster    any cluster with real PTP hardware (e.g. E810/WPC NICs, real GNSS).
@@ -29,7 +29,7 @@
 # the clock locked before or after the harness connected.
 #
 # Prereqs: a PPROF-ENABLED daemon + CEP image deployed (on netdevsim e.g. by
-# `scripts/run-on-vm.sh --no-tests` with
+# `hack/run-on-vm.sh --no-tests` with
 # PODMAN_BUILD_ARGS="--build-arg GO_BUILD_TAGS=pprof"; + the gnss-sim image for
 # tgm), the CEP event publisher enabled, kubectl context, Go toolchain.
 #
@@ -138,7 +138,7 @@ dump_logs() {
 # (on a real cluster the T-GM uses the node's real GNSS receiver)
 if [ "$TARGET" = netdevsim ] && [ "$MODE" = tgm ]; then
   # Derive the gnss-sim image from the deployed daemon image (same prefix), like
-  # scripts/run-tests.sh, unless GNSS_SIM_IMAGE is set.
+  # hack/run-tests.sh, unless GNSS_SIM_IMAGE is set.
   if [ -z "${GNSS_SIM_IMAGE:-}" ]; then
     _daemon_img="$(kubectl -n "$NS" get ds linuxptp-daemon \
       -o jsonpath='{range .spec.template.spec.containers[*]}{.name}={.image}{"\n"}{end}' \
@@ -148,7 +148,7 @@ if [ "$TARGET" = netdevsim ] && [ "$MODE" = tgm ]; then
   fi
   log "Deploying gnss-sim (image ${GNSS_SIM_IMAGE}, api :${GNSS_SIM_API_PORT})"
   GNSS_SIM_IMAGE="$GNSS_SIM_IMAGE" GNSS_SIM_API_PORT="$GNSS_SIM_API_PORT" \
-    bash "${REPO_ROOT}/scripts/configGNSS.sh"
+    bash "${REPO_ROOT}/hack/configGNSS.sh"
   GNSS_SIM_API_HOST="${GNSS_SIM_API_HOST:-$(cat /tmp/gnss-sim-api-host 2>/dev/null || echo localhost)}"
   log "gnss-sim API: ${GNSS_SIM_API_HOST}:${GNSS_SIM_API_PORT}"
   # gate vars the test-suite TGM path reads (ptphelper.IsGnssSimConfigured + overlay)

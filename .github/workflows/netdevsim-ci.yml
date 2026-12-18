@@ -198,8 +198,8 @@ jobs:
             # Running in the repository that defines this workflow
             # (own PRs and dispatches, including on forks): the checkout
             # already is the CI harness.
-            [ -f "$GITHUB_WORKSPACE/scripts/run-on-vm.sh" ] \
-              || { echo "ERROR: self-mode checkout has no scripts/run-on-vm.sh" >&2; exit 1; }
+            [ -f "$GITHUB_WORKSPACE/hack/run-on-vm.sh" ] \
+              || { echo "ERROR: self-mode checkout has no hack/run-on-vm.sh" >&2; exit 1; }
             echo "mode=self" >> "$GITHUB_OUTPUT"
             exit 0
           fi
@@ -220,8 +220,8 @@ jobs:
               '+refs/heads/*:refs/remotes/harness/*' '+refs/tags/*:refs/tags/harness/*'
           fi
           git -C "$GITHUB_WORKSPACE" checkout --detach "${JOB_WORKFLOW_SHA}"
-          [ -f "$GITHUB_WORKSPACE/scripts/run-on-vm.sh" ] \
-            || { echo "ERROR: harness clone has no scripts/run-on-vm.sh" >&2; exit 1; }
+          [ -f "$GITHUB_WORKSPACE/hack/run-on-vm.sh" ] \
+            || { echo "ERROR: harness clone has no hack/run-on-vm.sh" >&2; exit 1; }
 
       - name: Build daemon and CEP images from the caller's source
         if: steps.harness.outputs.mode == 'called'
@@ -243,7 +243,7 @@ jobs:
           rm -rf /tmp/caller-repo/.git
           cp -a /tmp/caller-repo "$GITHUB_WORKSPACE/linuxptp-daemon-src"
           for df in Dockerfile.lptpd Dockerfile.cep; do
-            sed -i "s|^RUN git clone .*linuxptp-daemon.*|COPY linuxptp-daemon-src/ /go/src/github.com/k8snetworkplumbingwg/linuxptp-daemon|" \
+            sed --follow-symlinks -i "s|^RUN git clone .*linuxptp-daemon.*|COPY linuxptp-daemon-src/ /go/src/github.com/k8snetworkplumbingwg/linuxptp-daemon|" \
               "$GITHUB_WORKSPACE/ptp-tools/$df"
             # sed exits 0 even on no match: fail loudly if the patch
             # did not apply, otherwise the image would silently be built
@@ -286,9 +286,10 @@ jobs:
           set -x
           export PATH=/usr/local/bin:/usr/local/go/bin:/root/go/bin:$PATH
           export KIND_EXPERIMENTAL_PROVIDER=podman
+          export GITHUB_ACTIONS=1
 
           VM_IP=$(hostname -I | awk '{print $1}')
-          cd /root/ptp-operator/scripts
+          cd /root/ptp-operator/hack
           ./run-on-vm.sh --dkms --images "${VM_IP}"
 
           rm -rf /tmp/go-build* /root/.cache/go-build
@@ -345,8 +346,8 @@ jobs:
             # Running in the repository that defines this workflow
             # (own PRs and dispatches, including on forks): the checkout
             # already is the CI harness.
-            [ -f "$GITHUB_WORKSPACE/scripts/run-on-vm.sh" ] \
-              || { echo "ERROR: self-mode checkout has no scripts/run-on-vm.sh" >&2; exit 1; }
+            [ -f "$GITHUB_WORKSPACE/hack/run-on-vm.sh" ] \
+              || { echo "ERROR: self-mode checkout has no hack/run-on-vm.sh" >&2; exit 1; }
             exit 0
           fi
           # Called from another repository: the checkout is the caller's
@@ -366,8 +367,8 @@ jobs:
               '+refs/heads/*:refs/remotes/harness/*' '+refs/tags/*:refs/tags/harness/*'
           fi
           git -C "$GITHUB_WORKSPACE" checkout --detach "${JOB_WORKFLOW_SHA}"
-          [ -f "$GITHUB_WORKSPACE/scripts/run-on-vm.sh" ] \
-            || { echo "ERROR: harness clone has no scripts/run-on-vm.sh" >&2; exit 1; }
+          [ -f "$GITHUB_WORKSPACE/hack/run-on-vm.sh" ] \
+            || { echo "ERROR: harness clone has no hack/run-on-vm.sh" >&2; exit 1; }
 
       - name: Cache kustomize
         uses: actions/cache@v4
@@ -431,7 +432,7 @@ jobs:
           sudo chmod +x /usr/bin/crun
           crun --version | head -1
           # Serialize podman CLI via one API server (avoids Kind exec SQLite deadlock).
-          sudo bash "$GITHUB_WORKSPACE/scripts/start-podman-api-service.sh"
+          sudo bash "$GITHUB_WORKSPACE/hack/start-podman-api-service.sh"
 
       - name: Install OpenShift CLI (oc)
         run: |
@@ -485,9 +486,10 @@ jobs:
           set -x
           export PATH=/usr/local/ptp-podman-wrap:/usr/local/bin:/usr/local/go/bin:/root/go/bin:$PATH
           export KIND_EXPERIMENTAL_PROVIDER=podman
+          export GITHUB_ACTIONS=1
 
           VM_IP=$(hostname -I | awk '{print $1}')
-          cd /root/ptp-operator/scripts
+          cd /root/ptp-operator/hack
           ./run-on-vm.sh --dkms --load /tmp/ptp-images.tar "${VM_IP}"
           LOAD
 
@@ -512,11 +514,12 @@ jobs:
           export PATH="$GOBIN:/usr/local/ptp-podman-wrap:/usr/local/bin:/usr/local/go/bin:/root/go/bin:$PATH"
           mkdir -p "$GOCACHE" "$GOMODCACHE" "$GOBIN"
           export KIND_EXPERIMENTAL_PROVIDER=podman
+          export GITHUB_ACTIONS=1
           export ENABLE_CEPV2=true
           export PTP_AUTH_ENABLED=${{ matrix.auth }}
 
           VM_IP=$(hostname -I | awk '{print $1}')
-          cd /root/ptp-operator/scripts
+          cd /root/ptp-operator/hack
           ./run-on-vm.sh --dkms --deploy "${VM_IP}" --mode "${{ matrix.mode }}" "${VM_IP}"
           DEPLOY
 

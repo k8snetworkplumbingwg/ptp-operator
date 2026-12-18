@@ -114,7 +114,7 @@ export PATH="/usr/local/go/bin:/usr/local/bin:${PATH}"
 go version
 
 log "Start podman API service (kind exec serialization)"
-bash "${SRC_OPERATOR}/scripts/start-podman-api-service.sh" || true
+bash "${SRC_OPERATOR}/hack/start-podman-api-service.sh" || true
 
 if [[ -d "${SRC_DAEMON}" ]]; then
   # Same source swap the netdevsim CI does in called mode. This edits the copy
@@ -124,7 +124,7 @@ if [[ -d "${SRC_DAEMON}" ]]; then
   cp -a "${SRC_DAEMON}" "${SRC_OPERATOR}/linuxptp-daemon-src"
   rm -rf "${SRC_OPERATOR}/linuxptp-daemon-src/.git"
   for df in Dockerfile.lptpd Dockerfile.cep; do
-    sed -i "s|^RUN git clone .*linuxptp-daemon.*|COPY linuxptp-daemon-src/ /go/src/github.com/k8snetworkplumbingwg/linuxptp-daemon|" \
+    sed --follow-symlinks -i "s|^RUN git clone .*linuxptp-daemon.*|COPY linuxptp-daemon-src/ /go/src/github.com/k8snetworkplumbingwg/linuxptp-daemon|" \
       "${SRC_OPERATOR}/ptp-tools/$df"
     grep -q '^COPY linuxptp-daemon-src/' "${SRC_OPERATOR}/ptp-tools/$df" \
       || { echo "ERROR: $df patch did not apply" >&2; exit 1; }
@@ -138,7 +138,7 @@ export KIND_EXPERIMENTAL_PROVIDER=podman
 export ENABLE_CEPV2=true
 export PODMAN_BUILD_ARGS="--build-arg GO_BUILD_TAGS=pprof"
 VM_IP="$(hostname -I | awk '{print $1}')"
-cd "${SRC_OPERATOR}/scripts"
+cd "${SRC_OPERATOR}/hack"
 ./run-on-vm.sh --dkms --no-tests "${VM_IP}"
 
 if [[ -n "${SKIP_PROFILE}" ]]; then

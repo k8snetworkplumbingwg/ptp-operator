@@ -1,33 +1,36 @@
 #!/usr/bin/env bash
+set -euo pipefail
 
-set -eu
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
-REPO=github.com/k8snetworkplumbingwg/ptp-operator
-WHAT=${WHAT:-manager}
-GOFLAGS=${GOFLAGS:-}
-GLDFLAGS=${GLDFLAGS:-}
-CGO_ENABLED=${CGO_ENABLED:-1}
-
-GOOS=$(go env GOOS)
-GOARCH=$(go env GOARCH)
-
-# Go to the root of the repo (skip if .git is absent, e.g. remote builder)
-cdup="$(git rev-parse --show-cdup 2>/dev/null)" && test -n "$cdup" && cd "$cdup"
-
-if [ -z ${VERSION_OVERRIDE+a} ]; then
-	if git rev-parse --git-dir >/dev/null 2>&1; then
-		echo "Using version from git..."
-		VERSION_OVERRIDE=$(git describe --abbrev=8 --dirty --always)
-	else
-		VERSION_OVERRIDE="unknown"
-	fi
+target="${1:-all}"
+case "$target" in
+    all|ptp-operator|linuxptp-daemon|cloud-event-proxy) ;;
+    *)
+        echo "Usage: $0 [all|ptp-operator|linuxptp-daemon|cloud-event-proxy] [go build flags...]" >&2
+        exit 2
+        ;;
+esac
+if (( $# > 0 )); then
+    shift
 fi
 
-GLDFLAGS+="-X ${REPO}/version.Version=${VERSION_OVERRIDE}"
+if [[ "$target" == all || "$target" == ptp-operator ]]; then
+    module="$(go list -m)"
+    version="${VERSION_OVERRIDE-$(git describe --abbrev=8 --dirty --always 2>/dev/null || echo unknown)}"
+    mkdir -p build/_output/bin
+    CGO_ENABLED="${CGO_ENABLED:-1}" go build "$@" \
+        -ldflags "${GLDFLAGS:-} -X ${module}/version.Version=${version} -s -w" \
+        -o build/_output/bin/ptp-operator ./cmd/ptp-operator
+fi
 
-export BIN_PATH=build/_output/bin/
-export BIN_NAME=ptp-operator
-mkdir -p ${BIN_PATH}
-
-echo "Building ${REPO}/cmd/${WHAT} (${VERSION_OVERRIDE})"
-CGO_ENABLED=${CGO_ENABLED} CC="gcc -fuse-ld=gold" GOOS=${GOOS} GOARCH=${GOARCH} go build ${GOFLAGS} -ldflags "${GLDFLAGS} -s -w" -o ${BIN_PATH}/${BIN_NAME} ${REPO}
+if [[ "$target" != ptp-operator ]]; then
+    revision="${GIT_COMMIT:-$(git rev-parse HEAD 2>/dev/null || echo unknown)}"
+    mkdir -p bin
+    if [[ "$target" == all || "$target" == linuxptp-daemon ]]; then
+        go build "$@" -ldflags "-X main.GitCommit=${revision}" -o bin/ptp ./cmd/linuxptp-daemon
+    fi
+    if [[ "$target" == all || "$target" == cloud-event-proxy ]]; then
+        go build "$@" -ldflags "-X main.GitCommit=${revision}" -o bin/cloud-event-proxy ./cmd/cloud-event-proxy
+    fi
+fi

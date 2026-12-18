@@ -447,8 +447,8 @@ flowchart TD
     pty_only --> health
 ```
 
-`scripts/configGNSS.sh` requires `GNSS_SIM_IMAGE` and applies
-`scripts/gnss-sim-deployment.yaml` as a Kubernetes Deployment in
+`hack/configGNSS.sh` requires `GNSS_SIM_IMAGE` and applies
+`hack/gnss-sim-deployment.yaml` as a Kubernetes Deployment in
 `openshift-ptp` (hostNetwork, privileged, host `/dev`, `/sys`, and
 `/var/run/ptp` mounts). The container auto-selects kernel GNSS or the
 PTY fallback; PTYs are created inside the pod on the hostPath

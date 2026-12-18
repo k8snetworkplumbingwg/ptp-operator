@@ -4,7 +4,7 @@ USER root
 WORKDIR /go/src/github.com/k8snetworkplumbingwg/ptp-operator
 COPY . .
 ENV CGO_ENABLED=0
-RUN make
+RUN make bin COMPONENT=ptp-operator
 
 FROM quay.io/centos/centos:stream9
 COPY --from=builder /go/src/github.com/k8snetworkplumbingwg/ptp-operator/build/_output/bin/ptp-operator /usr/local/bin/
