@@ -14,9 +14,9 @@ import (
 	ptpv1 "github.com/k8snetworkplumbingwg/ptp-operator/api/v1"
 	ptpclient "github.com/k8snetworkplumbingwg/ptp-operator/pkg/client/clientset/versioned"
 
-	"github.com/k8snetworkplumbingwg/linuxptp-daemon/pkg/event"
-	ptpnetwork "github.com/k8snetworkplumbingwg/linuxptp-daemon/pkg/network"
-	"github.com/k8snetworkplumbingwg/linuxptp-daemon/pkg/process"
+	"github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/event"
+	ptpnetwork "github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/network"
+	"github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/process"
 )
 
 const (

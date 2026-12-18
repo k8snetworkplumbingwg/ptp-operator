@@ -22,8 +22,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/handler"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
-	"github.com/k8snetworkplumbingwg/linuxptp-daemon/pkg/daemon"
-	hc "github.com/k8snetworkplumbingwg/linuxptp-daemon/pkg/hardwareconfig"
+	"github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/daemon"
+	hc "github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/hardwareconfig"
 	ptpv1 "github.com/k8snetworkplumbingwg/ptp-operator/api/v1"
 	ptpv2alpha1 "github.com/k8snetworkplumbingwg/ptp-operator/api/v2alpha1"
 )

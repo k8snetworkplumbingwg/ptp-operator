@@ -6,7 +6,7 @@ import (
 	"os"
 	"testing"
 
-	dpll "github.com/k8snetworkplumbingwg/linuxptp-daemon/pkg/dpll-netlink"
+	dpll "github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/dpll-netlink"
 	ptpv1 "github.com/k8snetworkplumbingwg/ptp-operator/api/v1"
 	"github.com/stretchr/testify/assert"
 )

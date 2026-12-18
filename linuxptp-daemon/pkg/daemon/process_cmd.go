@@ -9,7 +9,7 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/k8snetworkplumbingwg/linuxptp-daemon/pkg/utils"
+	"github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/utils"
 )
 
 // ProcessCmd is the interface used by run()/Stop() on types that exec a child.

@@ -8,9 +8,9 @@ import (
 	"strings"
 
 	"github.com/golang/glog"
-	"github.com/k8snetworkplumbingwg/linuxptp-daemon/pkg/dpll"
-	dpll_netlink "github.com/k8snetworkplumbingwg/linuxptp-daemon/pkg/dpll-netlink"
-	"github.com/k8snetworkplumbingwg/linuxptp-daemon/pkg/plugin"
+	"github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/dpll"
+	dpll_netlink "github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/dpll-netlink"
+	"github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/plugin"
 	ptpv1 "github.com/k8snetworkplumbingwg/ptp-operator/api/v1"
 )
 

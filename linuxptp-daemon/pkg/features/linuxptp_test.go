@@ -3,7 +3,7 @@ package features_test
 import (
 	"testing"
 
-	"github.com/k8snetworkplumbingwg/linuxptp-daemon/pkg/features"
+	"github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/features"
 )
 
 // clearFeatures ... used by unit tests

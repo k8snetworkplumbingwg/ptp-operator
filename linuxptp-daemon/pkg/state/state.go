@@ -7,8 +7,8 @@ import (
 	"fmt"
 	"sync"
 
-	"github.com/k8snetworkplumbingwg/linuxptp-daemon/pkg/alias"
-	"github.com/k8snetworkplumbingwg/linuxptp-daemon/pkg/event"
+	"github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/alias"
+	"github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/event"
 )
 
 // PtpInterface represents a PTP interface with its name and alias

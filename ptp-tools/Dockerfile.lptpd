@@ -1,8 +1,8 @@
 FROM docker.io/golang:1.26.0 AS daemon-builder
-WORKDIR /go/src/github.com/k8snetworkplumbingwg/linuxptp-daemon
+WORKDIR /go/src/github.com/k8snetworkplumbingwg/ptp-operator
 ENV GOMAXPROCS=16
 
-RUN git clone -b main https://github.com/k8snetworkplumbingwg/linuxptp-daemon.git /go/src/github.com/k8snetworkplumbingwg/linuxptp-daemon
+COPY . .
 
 # Optional Go build tags, forwarded to the daemon build. Empty by default so
 # normal images are unaffected; pass --build-arg GO_BUILD_TAGS=pprof (e.g. via
@@ -40,6 +40,6 @@ RUN ln -sf /usr/bin/gpspipe /usr/local/bin/gpspipe && \
     ln -sf /usr/sbin/gpsd /usr/local/sbin/gpsd && \
     ln -sf /usr/bin/ubxtool /usr/local/bin/ubxtool
 
-COPY --from=daemon-builder /go/src/github.com/k8snetworkplumbingwg/linuxptp-daemon/bin/ptp /usr/local/bin/
+COPY --from=daemon-builder /go/src/github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/bin/ptp /usr/local/bin/
 
 CMD ["/usr/local/bin/ptp"]

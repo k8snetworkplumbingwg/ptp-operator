@@ -3,9 +3,9 @@ package clockmgr
 import (
 	"testing"
 
-	"github.com/k8snetworkplumbingwg/linuxptp-daemon/pkg/alias"
-	"github.com/k8snetworkplumbingwg/linuxptp-daemon/pkg/ipc"
-	parserconstants "github.com/k8snetworkplumbingwg/linuxptp-daemon/pkg/parser/constants"
+	"github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/alias"
+	"github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/ipc"
+	parserconstants "github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/parser/constants"
 )
 
 func TestAliasIPCInterface(t *testing.T) {

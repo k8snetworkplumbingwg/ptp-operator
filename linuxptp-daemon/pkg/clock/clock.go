@@ -2,8 +2,8 @@ package clock
 
 import (
 	fbprotocol "github.com/facebook/time/ptp/protocol"
-	"github.com/k8snetworkplumbingwg/linuxptp-daemon/pkg/event"
-	"github.com/k8snetworkplumbingwg/linuxptp-daemon/pkg/ipc"
+	"github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/event"
+	"github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/ipc"
 )
 
 // OffsetSample carries an aggregate offset and the interface label identifying

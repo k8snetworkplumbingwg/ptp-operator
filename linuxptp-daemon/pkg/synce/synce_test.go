@@ -5,8 +5,8 @@ import (
 	"os"
 	"testing"
 
-	"github.com/k8snetworkplumbingwg/linuxptp-daemon/pkg/synce"
-	"github.com/k8snetworkplumbingwg/linuxptp-daemon/pkg/testhelpers"
+	"github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/synce"
+	"github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/testhelpers"
 	"github.com/stretchr/testify/assert"
 	"k8s.io/utils/pointer"
 )

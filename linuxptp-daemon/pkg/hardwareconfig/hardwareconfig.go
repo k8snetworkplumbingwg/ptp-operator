@@ -11,9 +11,9 @@ import (
 	"time"
 
 	"github.com/golang/glog"
-	dpllcfg "github.com/k8snetworkplumbingwg/linuxptp-daemon/pkg/dpll"
-	dpll "github.com/k8snetworkplumbingwg/linuxptp-daemon/pkg/dpll-netlink"
-	"github.com/k8snetworkplumbingwg/linuxptp-daemon/pkg/network"
+	dpllcfg "github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/dpll"
+	dpll "github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/dpll-netlink"
+	"github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/network"
 	"k8s.io/client-go/kubernetes"
 
 	// loader is part of this package (vendor_loader.go)

@@ -15,10 +15,10 @@ import (
 	"time"
 
 	"github.com/golang/glog"
-	"github.com/k8snetworkplumbingwg/linuxptp-daemon/pkg/auth"
-	"github.com/k8snetworkplumbingwg/linuxptp-daemon/pkg/cep"
-	"github.com/k8snetworkplumbingwg/linuxptp-daemon/pkg/config"
-	"github.com/k8snetworkplumbingwg/linuxptp-daemon/pkg/profiling"
+	"github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/auth"
+	"github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/cep"
+	"github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/config"
+	"github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/profiling"
 	"k8s.io/client-go/kubernetes"
 )
 

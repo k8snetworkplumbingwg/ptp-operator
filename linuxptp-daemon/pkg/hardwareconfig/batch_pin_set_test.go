@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/golang/glog"
-	dpll "github.com/k8snetworkplumbingwg/linuxptp-daemon/pkg/dpll-netlink"
+	dpll "github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/dpll-netlink"
 	"github.com/mdlayher/netlink"
 	"github.com/stretchr/testify/require"
 )

@@ -3,9 +3,9 @@ package metrics
 import (
 	"strconv"
 
-	"github.com/k8snetworkplumbingwg/linuxptp-daemon/pkg/config"
-	"github.com/k8snetworkplumbingwg/linuxptp-daemon/pkg/event"
-	"github.com/k8snetworkplumbingwg/linuxptp-daemon/pkg/synce"
+	"github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/config"
+	"github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/event"
+	"github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/synce"
 	"github.com/prometheus/client_golang/prometheus"
 )
 

@@ -5,10 +5,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/k8snetworkplumbingwg/linuxptp-daemon/pkg/clock"
-	"github.com/k8snetworkplumbingwg/linuxptp-daemon/pkg/clockmgr"
-	"github.com/k8snetworkplumbingwg/linuxptp-daemon/pkg/event"
-	"github.com/k8snetworkplumbingwg/linuxptp-daemon/pkg/process"
+	"github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/clock"
+	"github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/clockmgr"
+	"github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/event"
+	"github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/process"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )

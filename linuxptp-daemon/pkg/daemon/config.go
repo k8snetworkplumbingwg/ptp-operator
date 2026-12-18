@@ -11,12 +11,12 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/k8snetworkplumbingwg/linuxptp-daemon/pkg/alias"
-	"github.com/k8snetworkplumbingwg/linuxptp-daemon/pkg/network"
-	"github.com/k8snetworkplumbingwg/linuxptp-daemon/pkg/synce"
+	"github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/alias"
+	"github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/network"
+	"github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/synce"
 
-	"github.com/k8snetworkplumbingwg/linuxptp-daemon/pkg/config"
-	"github.com/k8snetworkplumbingwg/linuxptp-daemon/pkg/event"
+	"github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/config"
+	"github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/event"
 
 	"github.com/golang/glog"
 

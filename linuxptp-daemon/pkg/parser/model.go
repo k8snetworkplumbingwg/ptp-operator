@@ -1,6 +1,6 @@
 package parser
 
-import "github.com/k8snetworkplumbingwg/linuxptp-daemon/pkg/parser/constants"
+import "github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/parser/constants"
 
 // StatusMetric represents a status value with its type/subtype
 type StatusMetric struct {

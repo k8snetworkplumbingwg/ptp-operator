@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/k8snetworkplumbingwg/linuxptp-daemon/pkg/logfilter"
+	"github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/logfilter"
 	"github.com/stretchr/testify/assert"
 )
 
