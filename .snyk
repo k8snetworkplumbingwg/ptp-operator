@@ -6,7 +6,6 @@ exclude:
     - test/**
     - pkg/render/testdata/**
     - hack
-    - scripts
     - bin
     - vendor
 # ignores vulnerabilities until expiry date; change duration by modifying expiry date

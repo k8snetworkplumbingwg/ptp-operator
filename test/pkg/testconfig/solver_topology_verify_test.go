@@ -11,7 +11,7 @@ import (
 )
 
 // directConnL2Info implements l2lib.L2Info for the direct-connection CI
-// topology created by scripts/configServers.sh: the 3 kind workers are
+// topology created by hack/configServers.sh: the 3 kind workers are
 // connected directly to each other with point-to-point netdevsim links and
 // there is no switch in between.
 type directConnL2Info struct {
@@ -90,7 +90,7 @@ func TestDirectConnectionTopologySolutions(t *testing.T) {
 
 	initAndSolveProblems()
 
-	// Every mode used by scripts/run-on-vm.sh must find at least one solution.
+	// Every mode used by hack/run-on-vm.sh must find at least one solution.
 	for _, p := range []string{
 		AlgoOCString,
 		AlgoBCString,

@@ -111,8 +111,32 @@ catalog.Dockerfile
 # Backup files created during build
 *.bak
 config/manager/env.yaml.bak
-# Per-run temp artifacts created by scripts/run-on-vm.sh
+# Per-run temp artifacts created by hack/run-on-vm.sh
 .local-runs
 
 # Rendered manifests from `make install/uninstall/deploy/undeploy FREE_RUN=1`
 _free-run/
+
+# linuxptp-daemon
+# linuxptp-daemon build output
+.gopath/
+bin/
+
+# Binaries for programs and plugins
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+.DS_Store
+
+# Test binary, build with `go test -c`
+*.test
+
+# Output of the go coverage tool, specifically when used with LiteIDE
+*.out
+.idea/
+.vscode/
+
+# Personal environment overrides
+.env

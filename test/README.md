@@ -607,8 +607,8 @@ note: parameter0 ... parameterN are integers representing an interface. 0 means 
 ## Virtual CLOCK_REALTIME on Kind/netdevsim
 
 Kind workers share the host `CLOCK_REALTIME`. For DKMS CI, each worker gets a
-stand-in mock PHC (`scripts/create-vrt-clocks.sh`) and the linuxptp image wraps
-`phc2sys` with an LD_PRELOAD shim (`scripts/ptp-vrt/`) so `-a -r` steers that
+stand-in mock PHC (`hack/create-vrt-clocks.sh`) and the linuxptp image wraps
+`phc2sys` with an LD_PRELOAD shim (`hack/ptp-vrt/`) so `-a -r` steers that
 PHC while logs still say `CLOCK_REALTIME`.
 
 - Created at cluster install when `DKMS_MODE=true` and `PTP_VRT_ENABLE=true` (default).
@@ -618,7 +618,7 @@ PHC while logs still say `CLOCK_REALTIME`.
 - `run-tests.sh` sets `DisableAllSlaveRTUpdate: false` when `DKMS_MODE=true` or when
   VRT device files are already present (so re-runs need not pass `DKMS_MODE`),
   unless `PTP_VRT_ENABLE=false`.
-- Host `date` / real RT are not moved. See `scripts/ptp-vrt/README.md`.
+- Host `date` / real RT are not moved. See `hack/ptp-vrt/README.md`.
 
 ## Using netdevsim framework to simulate PHC
 Existing netdevsim framework defines simulated clocks (not truly functional), supports virtual interfaces capable of transmitting frames. See: [link](https://developers.redhat.com/blog/2018/10/22/introduction-to-linux-interfaces-for-virtual-networking?source=sso#netdevsim)

@@ -139,6 +139,10 @@ fmt: ## Go fmt your code
 fmt-code: ## Run go fmt against code.
 	go fmt ./...
 
+.PHONY: lint
+lint: ## Lint all Go packages.
+	golangci-lint run ./...
+
 .PHONY: vet
 vet: ## Run go vet against code.
 	go vet ./...
@@ -154,16 +158,27 @@ coverage-gate: ## Compare coverage against a base ref (default: main)
 ##@ Build
 
 build: generate fmt vet ## Build manager binary.
-	go build -o bin/manager main.go
+	go build -o bin/manager ./cmd/ptp-operator
 
 run: manifests generate fmt vet ## Run a controller from your host.
-	go run ./main.go
+	go run ./cmd/ptp-operator
 
-docker-build: #test ## Build docker image with the manager.
-	$(CONTAINER_TOOL) build $(BUILDARCH) -f build/Containerfile -t ${IMG} .
+GO_BUILD_TAGS ?=
+IMAGE_COMPONENT = $(or $(COMPONENT),ptp-operator)
+CONTAINERFILE_ptp-operator := build/Containerfile
+CONTAINERFILE_linuxptp-daemon := build/Containerfile.daemon
+CONTAINERFILE_cloud-event-proxy := build/Containerfile.cep
+IMAGE_linuxptp-daemon := ghcr.io/k8snetworkplumbingwg/linuxptp-daemon-image:latest
+IMAGE_cloud-event-proxy := ghcr.io/k8snetworkplumbingwg/cloud-event-proxy:latest
+COMPONENT_IMAGE = $(if $(filter file,$(origin IMG)),$(or $(IMAGE_$(IMAGE_COMPONENT)),$(IMG)),$(IMG))
+COMPONENT_CONTAINERFILE = $(or $(CONTAINERFILE_$(IMAGE_COMPONENT)),$(error Unknown image component '$(IMAGE_COMPONENT)'))
 
-docker-push: ## Push docker image with the manager.
-	$(CONTAINER_TOOL) push ${IMG}
+.PHONY: docker-build docker-push
+docker-build: ## Build one container image (COMPONENT defaults to ptp-operator).
+	$(CONTAINER_TOOL) build $(BUILDARCH) -f $(COMPONENT_CONTAINERFILE) $(if $(GO_BUILD_TAGS),--build-arg GO_BUILD_TAGS="$(GO_BUILD_TAGS)") $(if $(GIT_COMMIT),--build-arg GIT_COMMIT="$(GIT_COMMIT)") -t $(COMPONENT_IMAGE) .
+
+docker-push: ## Push one container image (COMPONENT defaults to ptp-operator).
+	$(if $(COMPONENT_CONTAINERFILE),$(CONTAINER_TOOL) push $(COMPONENT_IMAGE))
 
 ##@ Deployment
 
@@ -438,13 +453,14 @@ common-deps-update:	controller-gen kustomize
 
 .PHONY: bin
 bin:
-	hack/build.sh
+	./hack/build.sh $(or $(COMPONENT),all) $(if $(GO_BUILD_TAGS),-tags "$(GO_BUILD_TAGS)")
 
-image:
-	$(CONTAINER_TOOL) build -t openshift.io/ptp-operator -f Dockerfile.rhel7 .
+.PHONY: image
+image: IMAGE_ptp-operator := openshift.io/ptp-operator
+image: docker-build
 
 clean:
-	rm -rf build/_output/bin/ptp-operator
+	rm -f build/_output/bin/ptp-operator bin/manager bin/ptp bin/cloud-event-proxy
 
 functests:
 	SUITE=./test/conformance hack/run-functests.sh
@@ -457,4 +473,4 @@ buildtest:
 	cp ./test/conformance/conformance.test ./bin/testptp
 
 buildimage: buildtest
-	./scripts/image.sh
+	./hack/image.sh

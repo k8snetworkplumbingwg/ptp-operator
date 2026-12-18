@@ -13,7 +13,7 @@ for a fixed window. The PtpConfigs are the suite's, unmodified.
 The daemon and CEP must be built with the `pprof` build tag. On netdevsim:
 
 ```bash
-PODMAN_BUILD_ARGS="--build-arg GO_BUILD_TAGS=pprof" ./scripts/run-on-vm.sh --dkms --no-tests <ip>
+PODMAN_BUILD_ARGS="--build-arg GO_BUILD_TAGS=pprof" ./hack/run-on-vm.sh --dkms --no-tests <ip>
 ```
 
 The VM runner below does this for you. On a real cluster you need to build,
