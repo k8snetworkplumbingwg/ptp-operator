@@ -13,6 +13,8 @@ import (
 
 	"github.com/bigkevmcd/go-configparser"
 	"github.com/golang/glog"
+	ptpv1 "github.com/k8snetworkplumbingwg/ptp-operator/api/v1"
+	ptpv2alpha1 "github.com/k8snetworkplumbingwg/ptp-operator/api/v2alpha1"
 	"github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/alias"
 	"github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/config"
 	dpll "github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/dpll-netlink"
@@ -23,8 +25,6 @@ import (
 	"github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/process"
 	"github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/synce"
 	"github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/testhelpers"
-	ptpv1 "github.com/k8snetworkplumbingwg/ptp-operator/api/v1"
-	ptpv2alpha1 "github.com/k8snetworkplumbingwg/ptp-operator/api/v2alpha1"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/testutil"
 	dto "github.com/prometheus/client_model/go"

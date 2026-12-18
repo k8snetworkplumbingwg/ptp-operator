@@ -3,13 +3,13 @@ package daemon
 import (
 	"testing"
 
+	ptpv1 "github.com/k8snetworkplumbingwg/ptp-operator/api/v1"
+	ptpv2alpha1 "github.com/k8snetworkplumbingwg/ptp-operator/api/v2alpha1"
 	"github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/config"
 	"github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/dpll"
 	"github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/event"
 	"github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/hardwareconfig"
 	"github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/utils"
-	ptpv1 "github.com/k8snetworkplumbingwg/ptp-operator/api/v1"
-	ptpv2alpha1 "github.com/k8snetworkplumbingwg/ptp-operator/api/v2alpha1"
 	"github.com/stretchr/testify/require"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )

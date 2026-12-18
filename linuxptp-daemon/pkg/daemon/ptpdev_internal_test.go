@@ -9,11 +9,11 @@ import (
 	"testing/synctest"
 	"time"
 
+	ptpv1 "github.com/k8snetworkplumbingwg/ptp-operator/api/v1"
 	"github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/clockmgr"
 	"github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/config"
 	"github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/event"
 	"github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/process"
-	ptpv1 "github.com/k8snetworkplumbingwg/ptp-operator/api/v1"
 	ptpclient "github.com/k8snetworkplumbingwg/ptp-operator/pkg/client/clientset/versioned"
 	ptpscheme "github.com/k8snetworkplumbingwg/ptp-operator/pkg/client/clientset/versioned/scheme"
 	"github.com/stretchr/testify/assert"

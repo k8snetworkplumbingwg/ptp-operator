@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"testing"
 
-	dpll "github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/dpll-netlink"
 	ptpv1 "github.com/k8snetworkplumbingwg/ptp-operator/api/v1"
+	dpll "github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/dpll-netlink"
 	"github.com/stretchr/testify/assert"
 )
 

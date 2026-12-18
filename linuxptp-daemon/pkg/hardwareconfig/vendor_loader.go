@@ -5,8 +5,8 @@ import (
 	"strings"
 
 	"github.com/golang/glog"
-	dpllcfg "github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/dpll"
 	ptpv2alpha1 "github.com/k8snetworkplumbingwg/ptp-operator/api/v2alpha1"
+	dpllcfg "github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/dpll"
 	"sigs.k8s.io/yaml"
 )
 

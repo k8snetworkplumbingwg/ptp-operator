@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	ptpv1 "github.com/k8snetworkplumbingwg/ptp-operator/api/v1"
+	ptpv2alpha1 "github.com/k8snetworkplumbingwg/ptp-operator/api/v2alpha1"
 	"github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/alias"
 	"github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/clockmgr"
 	"github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/config"
@@ -15,8 +17,6 @@ import (
 	"github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/parser"
 	parserconstants "github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/parser/constants"
 	"github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/utils"
-	ptpv1 "github.com/k8snetworkplumbingwg/ptp-operator/api/v1"
-	ptpv2alpha1 "github.com/k8snetworkplumbingwg/ptp-operator/api/v2alpha1"
 	"github.com/prometheus/client_golang/prometheus/testutil"
 	"github.com/stretchr/testify/require"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/golang/glog"
+	ptpv1 "github.com/k8snetworkplumbingwg/ptp-operator/api/v1"
 	"github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/addons/generic"
 	"github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/alias"
 	"github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/config"
@@ -26,7 +27,6 @@ import (
 	"github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/process"
 	"github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/synce"
 	"github.com/k8snetworkplumbingwg/ptp-operator/linuxptp-daemon/pkg/utils"
-	ptpv1 "github.com/k8snetworkplumbingwg/ptp-operator/api/v1"
 )
 
 // T-BC processes may reset the same hardware pins during parallel shutdown.
