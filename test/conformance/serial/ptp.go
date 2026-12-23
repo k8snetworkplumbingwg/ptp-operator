@@ -4791,12 +4791,16 @@ var _ = Describe("["+strings.ToLower(DesiredMode.String())+"-serial]", Serial, f
 			}
 
 			// Holdover requires the PPS DPLL to be in LOCKED_HO_ACQ
-			// (frequency_status=3 and phase_status=3). After a daemon
-			// restart the DPLL transitions through locked → locked-ho-
-			// acquired; without that final state the DPLL cannot hold
-			// over and the BC drops straight to FREERUN (class 248).
-			By("Waiting for the PPS DPLL to reach locked-ho-acquired before the outage")
-			logging.WriteStep("Waiting for the PPS DPLL to reach locked-ho-acquired (frequency_status=3, phase_status=3)")
+			// (phase_status=3). Only the PPS DPLL is checked because on
+			// a T-BC with a PTP/PPS source the EEC DPLL has no locked
+			// reference and sits in HOLDOVER; the daemon's state decision
+			// ignores the EEC for PPS/PTP4l sources (see dpll.go).
+			// After a daemon restart the DPLL transitions through
+			// locked → locked-ho-acquired; without that final state it
+			// cannot hold over and the BC drops straight to FREERUN
+			// (class 248).
+			By("Waiting for the PPS DPLL phase_status to reach LOCKED_HO_ACQ before the outage")
+			logging.WriteStep("Waiting for the PPS DPLL to reach LOCKED_HO_ACQ (phase_status=3)")
 			hoAcq := strconv.Itoa(DPLL_LOCKED_HO_ACQ)
 			Eventually(func() error {
 				buf, _, err := pods.ExecCommand(client.Client, true,
@@ -4808,22 +4812,24 @@ var _ = Describe("["+strings.ToLower(DesiredMode.String())+"-serial]", Serial, f
 				}
 				metricsText := buf.String()
 
-				freqVal, freqFound := getMetricValueByProcess(metricsText, metrics.OpenshiftPtpFrequencyStatus, "dpll")
-				if !freqFound {
-					return fmt.Errorf("%s metric for process dpll not found", metrics.OpenshiftPtpFrequencyStatus)
+				// Log EEC frequency_status for diagnostics only; on a T-BC the
+				// EEC DPLL may remain in HOLDOVER which is expected.
+				if freqVal, freqFound := getMetricValueByProcess(metricsText, metrics.OpenshiftPtpFrequencyStatus, "dpll"); freqFound {
+					logrus.Infof("EEC DPLL frequency_status=%s (informational, not gating)", freqVal)
 				}
+
 				phaseVal, phaseFound := getMetricValueByProcess(metricsText, metrics.OpenshiftPtpPhaseStatus, "dpll")
 				if !phaseFound {
 					return fmt.Errorf("%s metric for process dpll not found", metrics.OpenshiftPtpPhaseStatus)
 				}
 
-				if freqVal != hoAcq || phaseVal != hoAcq {
-					return fmt.Errorf("PPS DPLL not yet in LOCKED_HO_ACQ: frequency_status=%s phase_status=%s (need %s)",
-						freqVal, phaseVal, hoAcq)
+				if phaseVal != hoAcq {
+					return fmt.Errorf("PPS DPLL not yet in LOCKED_HO_ACQ: phase_status=%s (need %s)",
+						phaseVal, hoAcq)
 				}
 				return nil
 			}, pkg.TimeoutIn5Minutes, 2*time.Second).Should(Succeed(),
-				"PPS DPLL must reach LOCKED_HO_ACQ before the holdover outage can produce a valid test result")
+				"PPS DPLL phase_status must reach LOCKED_HO_ACQ before the holdover outage can produce a valid test result")
 
 			// The daemon enters holdover against MaxInSpecOffset and does not
 			// re-arm class 135 after an out-of-spec sample. Trigger the outage
