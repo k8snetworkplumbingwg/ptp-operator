@@ -4811,6 +4811,41 @@ var _ = Describe("["+strings.ToLower(DesiredMode.String())+"-serial]", Serial, f
 			}, pkg.TimeoutIn3Minutes, time.Second).Should(BeTrue(),
 				"DPLL phase offset should stay within MaxInSpecOffset (100 ns) before triggering holdover")
 
+			// Holdover requires the PPS DPLL to be in LOCKED_HO_ACQ
+			// (frequency_status=3 and phase_status=3). After a daemon
+			// restart the DPLL transitions through locked → locked-ho-
+			// acquired; without that final state the DPLL cannot hold
+			// over and the BC drops straight to FREERUN (class 248).
+			By("Waiting for the PPS DPLL to reach locked-ho-acquired before the outage")
+			logging.WriteStep("Waiting for the PPS DPLL to reach locked-ho-acquired (frequency_status=3, phase_status=3)")
+			hoAcq := strconv.Itoa(DPLL_LOCKED_HO_ACQ)
+			Eventually(func() error {
+				buf, _, err := pods.ExecCommand(client.Client, true,
+					fullConfig.DiscoveredClockUnderTestPod, pkg.PtpContainerName,
+					[]string{"curl", pkg.MetricsEndPoint})
+				if err != nil {
+					refreshPodOnNotFound(fullConfig.DiscoveredClockUnderTestPod, err)
+					return fmt.Errorf("metrics fetch failed: %w", err)
+				}
+				metricsText := buf.String()
+
+				freqVal, freqFound := getMetricValueByProcess(metricsText, metrics.OpenshiftPtpFrequencyStatus, "dpll")
+				if !freqFound {
+					return fmt.Errorf("%s metric for process dpll not found", metrics.OpenshiftPtpFrequencyStatus)
+				}
+				phaseVal, phaseFound := getMetricValueByProcess(metricsText, metrics.OpenshiftPtpPhaseStatus, "dpll")
+				if !phaseFound {
+					return fmt.Errorf("%s metric for process dpll not found", metrics.OpenshiftPtpPhaseStatus)
+				}
+
+				if freqVal != hoAcq || phaseVal != hoAcq {
+					return fmt.Errorf("PPS DPLL not yet in LOCKED_HO_ACQ: frequency_status=%s phase_status=%s (need %s)",
+						freqVal, phaseVal, hoAcq)
+				}
+				return nil
+			}, pkg.TimeoutIn5Minutes, 2*time.Second).Should(Succeed(),
+				"PPS DPLL must reach LOCKED_HO_ACQ before the holdover outage can produce a valid test result")
+
 			slaveIf := ptpv1.GetInterfaces((ptpv1.PtpConfig)(*fullConfig.DiscoveredClockUnderTestPtpConfig), ptpv1.Slave)
 			upstreamSelected := false
 			for _, iface := range slaveIf {
@@ -4895,6 +4930,7 @@ var _ = Describe("["+strings.ToLower(DesiredMode.String())+"-serial]", Serial, f
 			// reports 165 or 248 directly, so accept those as the post-outage
 			// state instead of failing the whole transition test.
 			inSpecHoldoverObserved := false
+			acceptedHoldoverClass := 0
 			Eventually(func() bool {
 				select {
 				case data := <-pmcMonitor.DataChan():
@@ -4911,13 +4947,16 @@ var _ = Describe("["+strings.ToLower(DesiredMode.String())+"-serial]", Serial, f
 					switch currentClass {
 					case 165, 248:
 						logrus.Warnf("In-spec holdover (135) not observed; accepting class %d (lab DPLL transient)", currentClass)
+						acceptedHoldoverClass = currentClass
 						return true
 					case 135:
-						inSpecHoldoverObserved = true
+						// Fall through to verify announced data before marking
+						// holdover as observed; a class-135 sample with stale
+						// announce fields must not set the flag.
 					default:
 						return false
 					}
-					// Clock class matches; now verify the announced data
+					// Clock class is 135; now verify the announced data
 					expectedInSpec := pmc.AnnounceData{
 						GrandmasterClockQuality: pmc.ClockQuality{
 							ClockClass:              135,
@@ -4942,6 +4981,9 @@ var _ = Describe("["+strings.ToLower(DesiredMode.String())+"-serial]", Serial, f
 						fmt.Fprintf(GinkgoWriter, "Class 135 data not yet matching expected, retrying: %v\n", checkErr)
 						return false
 					}
+					// Both class 135 AND announce data fully match
+					inSpecHoldoverObserved = true
+					acceptedHoldoverClass = 135
 					// The TT may advertise a per-port clock identity (one MAC octet
 					// different from the leading interface) in holdover. Treat that
 					// lab-specific difference as a warning instead of failing.
@@ -4959,13 +5001,13 @@ var _ = Describe("["+strings.ToLower(DesiredMode.String())+"-serial]", Serial, f
 			}, 5*time.Minute, 1*time.Second).Should(BeTrue(),
 				fmt.Sprintf("Clock should reach holdover (class 135) with matching data. transitions=%v", clockClassTransitions))
 			now := time.Now()
-			fmt.Fprintf(GinkgoWriter, "Reached class 135  (%s)\n", now.Sub(lastTransitionTime).Truncate(time.Second))
+			fmt.Fprintf(GinkgoWriter, "Holdover class %d reached (%s)\n", acceptedHoldoverClass, now.Sub(lastTransitionTime).Truncate(time.Second))
 			lastTransitionTime = now
 
 			if inSpecHoldoverObserved {
 				ptptesthelper.VerifyNICClockClass(fullConfig, ttNIC, 135, false)
 			} else {
-				logrus.Warnf("Skipping NIC clock class 135 verification: in-spec holdover not observed on this lab")
+				logrus.Warnf("Skipping NIC clock class 135 verification: in-spec holdover not observed on this lab (accepted class %d)", acceptedHoldoverClass)
 			}
 
 			// 5. Wait for out-of-spec state (class 165) - triggered by low MaxInSpecOffset
