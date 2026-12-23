@@ -4790,27 +4790,6 @@ var _ = Describe("["+strings.ToLower(DesiredMode.String())+"-serial]", Serial, f
 				<-pmcMonitor.DataChan()
 			}
 
-			// The daemon enters holdover against MaxInSpecOffset and does not
-			// re-arm class 135 after an out-of-spec sample. Trigger the outage
-			// only while the DPLL is in spec so the initial holdover class is
-			// 135, then let the natural drift produce 165.
-			By("Waiting for the DPLL phase offset to be in spec before the outage")
-			inSpecSamples := 0
-			Eventually(func() bool {
-				offset, ok := getDpllOffset(fullConfig)
-				if !ok {
-					inSpecSamples = 0
-					return false
-				}
-				if math.Abs(offset) <= 100 {
-					inSpecSamples++
-				} else {
-					inSpecSamples = 0
-				}
-				return inSpecSamples >= 3
-			}, pkg.TimeoutIn3Minutes, time.Second).Should(BeTrue(),
-				"DPLL phase offset should stay within MaxInSpecOffset (100 ns) before triggering holdover")
-
 			// Holdover requires the PPS DPLL to be in LOCKED_HO_ACQ
 			// (frequency_status=3 and phase_status=3). After a daemon
 			// restart the DPLL transitions through locked → locked-ho-
@@ -4845,6 +4824,30 @@ var _ = Describe("["+strings.ToLower(DesiredMode.String())+"-serial]", Serial, f
 				return nil
 			}, pkg.TimeoutIn5Minutes, 2*time.Second).Should(Succeed(),
 				"PPS DPLL must reach LOCKED_HO_ACQ before the holdover outage can produce a valid test result")
+
+			// The daemon enters holdover against MaxInSpecOffset and does not
+			// re-arm class 135 after an out-of-spec sample. Trigger the outage
+			// only while the DPLL is in spec so the initial holdover class is
+			// 135, then let the natural drift produce 165.
+			// Run this check last (after the LOCKED_HO_ACQ wait which can take
+			// up to 5 minutes) so the offset freshness is confirmed immediately
+			// before the GM pause.
+			By("Rechecking the DPLL phase offset is in spec immediately before the outage")
+			inSpecSamples := 0
+			Eventually(func() bool {
+				offset, ok := getDpllOffset(fullConfig)
+				if !ok {
+					inSpecSamples = 0
+					return false
+				}
+				if math.Abs(offset) <= 100 {
+					inSpecSamples++
+				} else {
+					inSpecSamples = 0
+				}
+				return inSpecSamples >= 3
+			}, pkg.TimeoutIn3Minutes, time.Second).Should(BeTrue(),
+				"DPLL phase offset should stay within MaxInSpecOffset (100 ns) before triggering holdover")
 
 			slaveIf := ptpv1.GetInterfaces((ptpv1.PtpConfig)(*fullConfig.DiscoveredClockUnderTestPtpConfig), ptpv1.Slave)
 			upstreamSelected := false
