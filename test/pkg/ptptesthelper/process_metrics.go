@@ -37,8 +37,7 @@ func (k processMetricKey) String() string {
 
 // ProcessMetricsSnapshot holds one scrape's process_status gauges and
 // process_restart_count counters. Map presence distinguishes a missing series
-// from a valid 0, and deleting the last configured process can legitimately
-// leave only retained counters.
+// from a valid 0; an applied empty profile can leave both maps empty.
 type ProcessMetricsSnapshot struct {
 	status   map[processMetricKey]float64
 	restarts map[processMetricKey]float64
@@ -47,7 +46,7 @@ type ProcessMetricsSnapshot struct {
 // parseProcessMetrics parses a Prometheus text exposition scrape into
 // per-tuple status and restart-count maps. Unparsable, mistyped, duplicated
 // or label-less process series and empty scrapes are explicit errors; a
-// scrape with only retained counters is valid.
+// scrape without process series is valid.
 func parseProcessMetrics(metricsText string) (ProcessMetricsSnapshot, error) {
 	parser := expfmt.NewTextParser(model.LegacyValidation)
 	families, err := parser.TextToMetricFamilies(strings.NewReader(metricsText))
@@ -152,8 +151,7 @@ type ProcessRestartState struct {
 }
 
 // baselineFromSnapshot selects every live (status UP) tuple of the named
-// processes with its restart count; retained counters without a live status
-// are never selected.
+// processes with its restart count; counters without a live status are ignored.
 func baselineFromSnapshot(processes []string, snapshot ProcessMetricsSnapshot) ([]ProcessRestartState, error) {
 	var baseline []ProcessRestartState
 	for _, process := range processes {
@@ -233,12 +231,16 @@ func CheckProcessesUp(baseline []ProcessRestartState, snapshot ProcessMetricsSna
 	return nil
 }
 
-// CheckProcessesNotUp verifies no baseline tuple still reports UP; the gauge
-// may be absent or DOWN once the process stopped.
-func CheckProcessesNotUp(baseline []ProcessRestartState, snapshot ProcessMetricsSnapshot) error {
-	for _, state := range baseline {
-		if status, ok := snapshot.status[state.key]; ok && status == 1 {
-			return fmt.Errorf("process status for %s is still UP", state.key)
+// CheckProcessMetricsAbsent verifies no status or restart series remains for a process.
+func CheckProcessMetricsAbsent(process string, snapshot ProcessMetricsSnapshot) error {
+	for key := range snapshot.status {
+		if key.process == process {
+			return fmt.Errorf("process status series for %s is still present", key)
+		}
+	}
+	for key := range snapshot.restarts {
+		if key.process == process {
+			return fmt.Errorf("restart count series for %s is still present", key)
 		}
 	}
 	return nil

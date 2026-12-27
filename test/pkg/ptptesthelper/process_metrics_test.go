@@ -10,6 +10,7 @@ import (
 const (
 	processStatusType = "# TYPE openshift_ptp_process_status gauge\n"
 	restartCountType  = "# TYPE openshift_ptp_process_restart_count counter\n"
+	scrapeMetrics     = "# TYPE promhttp_metric_handler_requests_in_flight gauge\npromhttp_metric_handler_requests_in_flight 1\n"
 )
 
 func TestProcessSignalPattern(t *testing.T) {
@@ -62,10 +63,14 @@ func TestParseProcessMetrics(t *testing.T) {
 		wantErr bool
 	}{
 		{
-			// Deleting the sole TGM config can leave only retained counters.
+			// A counter may be created before the process status is reported.
 			name: "counter-only scrape",
 			text: restartCountType +
 				`openshift_ptp_process_restart_count{config="ts2phc.0.config",node="node1",process="ts2phc"} 2` + "\n",
+		},
+		{
+			name: "scrape with no process metrics",
+			text: scrapeMetrics,
 		},
 		{
 			name:    "empty scrape",
@@ -107,7 +112,7 @@ openshift_ptp_process_restart_count{config="ptp4l.1.config",node="node2",process
 openshift_ptp_process_restart_count{config="ptp4l.2.config",node="node1",process="ptp4l"} 7
 `
 	// Only live UP tuples are selected, sorted, keeping a valid 0 counter
-	// distinct from a missing one; the DOWN tuple's retained 7 is not taken.
+	// distinct from a missing one; the DOWN tuple's count is not taken.
 	want := []ProcessRestartState{
 		{key: processMetricKey{node: "node1", config: "ptp4l.0.config", process: "ptp4l"}, Restarts: 2},
 		{key: processMetricKey{node: "node2", config: "ptp4l.1.config", process: "ptp4l"}, Restarts: 0},
@@ -193,7 +198,7 @@ func TestCheckProcessRestartCounts(t *testing.T) {
 	}{
 		{name: "exact +1 on every tuple", text: counts("3", "1"), delta: 1},
 		{name: "exact +0 on every tuple", text: counts("2", "0"), delta: 0},
-		{name: "increment after config reapply", text: counts("3", "0"), delta: 0, wantErr: true},
+		{name: "counter changed from baseline", text: counts("3", "0"), delta: 0, wantErr: true},
 		{name: "one count beyond the delta", text: counts("4", "1"), delta: 1, wantErr: true},
 		{name: "one count short of the delta", text: counts("3", "0"), delta: 1, wantErr: true},
 		{
@@ -208,37 +213,58 @@ func TestCheckProcessRestartCounts(t *testing.T) {
 			t.Errorf("%s: CheckProcessRestartCounts() error = %v, wantErr %t", tc.name, err, tc.wantErr)
 		}
 	}
+
+	for i := range baseline {
+		baseline[i].Restarts = 0
+	}
+	for _, tc := range []struct {
+		name, text string
+		wantErr    bool
+	}{
+		{name: "all counters reset", text: counts("0", "0")},
+		{name: "old count retained", text: counts("2", "0"), wantErr: true},
+		{name: "counter absent", text: restartCountType +
+			`openshift_ptp_process_restart_count{config="ptp4l.1.config",node="node1",process="ptp4l"} 0` + "\n", wantErr: true},
+	} {
+		if err := CheckProcessRestartCounts(baseline, parseSnapshot(t, tc.text), 0); (err != nil) != tc.wantErr {
+			t.Errorf("%s: CheckProcessRestartCounts() error = %v, wantErr %t", tc.name, err, tc.wantErr)
+		}
+	}
 }
 
-func TestTeardownChecks(t *testing.T) {
-	baseline := []ProcessRestartState{
-		{key: processMetricKey{node: "node1", config: "ts2phc.0.config", process: "ts2phc"}, Restarts: 2},
-	}
+func TestCheckProcessMetricsAbsent(t *testing.T) {
 	down := processStatusType +
 		`openshift_ptp_process_status{config="ts2phc.0.config",node="node1",process="ts2phc"} 0` + "\n"
 	up := processStatusType +
 		`openshift_ptp_process_status{config="ts2phc.0.config",node="node1",process="ts2phc"} 1` + "\n"
 	retained := restartCountType +
 		`openshift_ptp_process_restart_count{config="ts2phc.0.config",node="node1",process="ts2phc"} 2` + "\n"
-	changed := restartCountType +
-		`openshift_ptp_process_restart_count{config="ts2phc.0.config",node="node1",process="ts2phc"} 3` + "\n"
+	zero := restartCountType +
+		`openshift_ptp_process_restart_count{config="ts2phc.0.config",node="node1",process="ts2phc"} 0` + "\n"
+	otherProcess := processStatusType + restartCountType +
+		`openshift_ptp_process_status{config="ptp4l.0.config",node="node1",process="ptp4l"} 1` + "\n" +
+		`openshift_ptp_process_restart_count{config="ptp4l.0.config",node="node1",process="ptp4l"} 2` + "\n"
+	otherConfig := processStatusType +
+		`openshift_ptp_process_status{config="ts2phc.1.config",node="node1",process="ts2phc"} 0` + "\n"
+	otherConfigCounter := restartCountType +
+		`openshift_ptp_process_restart_count{config="ts2phc.1.config",node="node1",process="ts2phc"} 0` + "\n"
 	tests := []struct {
 		name    string
 		text    string
 		wantErr bool
 	}{
-		{name: "counter-only scrape with retained count", text: retained},
-		{name: "status DOWN with retained count", text: down + retained},
-		{name: "status still UP", text: up + retained, wantErr: true},
-		{name: "retained count changed", text: down + changed, wantErr: true},
-		{name: "count disappeared", text: down, wantErr: true},
+		{name: "all process metrics removed", text: scrapeMetrics},
+		{name: "unrelated process remains", text: otherProcess},
+		{name: "status still DOWN", text: down, wantErr: true},
+		{name: "status still UP", text: up, wantErr: true},
+		{name: "counter still present", text: retained, wantErr: true},
+		{name: "zero counter still present", text: zero, wantErr: true},
+		{name: "status from another config remains", text: otherConfig, wantErr: true},
+		{name: "counter from another config remains", text: otherConfigCounter, wantErr: true},
 	}
 	for _, tc := range tests {
 		snapshot := parseSnapshot(t, tc.text)
-		err := CheckProcessesNotUp(baseline, snapshot)
-		if err == nil {
-			err = CheckProcessRestartCounts(baseline, snapshot, 0)
-		}
+		err := CheckProcessMetricsAbsent("ts2phc", snapshot)
 		if (err != nil) != tc.wantErr {
 			t.Errorf("%s: teardown checks error = %v, wantErr %t", tc.name, err, tc.wantErr)
 		}
