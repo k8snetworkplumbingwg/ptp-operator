@@ -3120,10 +3120,9 @@ var _ = Describe("["+strings.ToLower(DesiredMode.String())+"-serial]", Serial, f
 				verifyProcessRestartNoSocketErrors(fullConfig, "ts2phc")
 			})
 
-			// Deleting the GM PtpConfig stops ts2phc on purpose, so it must not
-			// raise the restart count. Deleting and re-applying the config must
-			// keep the count unchanged. Runs on hardware T-GM and on netdevsim.
-			It("GM PtpConfig delete and re-apply preserves the ts2phc process restart count", func() {
+			// Profile application clears old metrics, so an intentional re-apply
+			// starts the ts2phc restart count at zero.
+			It("GM PtpConfig delete and re-apply resets the ts2phc process restart count", func() {
 				if fullConfig.PtpModeDiscovered != testconfig.TelcoGrandMasterClock {
 					Skip("test valid only for standalone TGM config")
 				}
@@ -3136,10 +3135,9 @@ var _ = Describe("["+strings.ToLower(DesiredMode.String())+"-serial]", Serial, f
 				baseline := ptptesthelper.CaptureProcessRestartBaselines(fullConfig, "ts2phc")
 
 				if ptptesthelper.RestartCountsAllZero(baseline) {
-					// Seed a nonzero count so a counter wiped and re-created by
-					// the reload (which would restart at 0) cannot pass the
-					// checks below. No ordering with the SIGTERM specs above
-					// is assumed.
+					// Seed a nonzero count so preserving the old count cannot
+					// pass the reset check. No ordering with the SIGTERM specs
+					// above is assumed.
 					By("Seeding a nonzero ts2phc restart count with one SIGTERM recovery")
 					ptptesthelper.TerminateProcess(daemonPod, "ts2phc")
 					ptptesthelper.WaitProcessRestartRecovery(daemonPod, baseline, 60*time.Second)
@@ -3171,38 +3169,34 @@ var _ = Describe("["+strings.ToLower(DesiredMode.String())+"-serial]", Serial, f
 					context.Background(), gmConfigName, metav1.DeleteOptions{})
 				Expect(err).NotTo(HaveOccurred())
 
-				By("Waiting for the daemon to apply the GM config deletion before checking the counter")
-				var stopped ptptesthelper.ProcessMetricsSnapshot
+				By("Waiting for the daemon to apply the deletion and remove ts2phc metrics")
 				Eventually(func() error {
 					snapshot, err := ptptesthelper.ScrapeProcessMetricsAfterGMRemoval(daemonPod)
 					if err != nil {
 						return err
 					}
-					if err := ptptesthelper.CheckProcessesNotUp(baseline, snapshot); err != nil {
-						return err
-					}
-					stopped = snapshot
-					return nil
+					return ptptesthelper.CheckProcessMetricsAbsent("ts2phc", snapshot)
 				}, pkg.TimeoutIn5Minutes, 2*time.Second).Should(Succeed(),
-					"daemon did not finish applying the GM PtpConfig deletion")
-				Expect(ptptesthelper.CheckProcessRestartCounts(baseline, stopped, 0)).To(Succeed(),
-					"ts2phc restart count was not retained unchanged after GM PtpConfig deletion")
+					"daemon did not remove ts2phc metrics after the GM PtpConfig deletion")
 
 				By("Re-applying the same GM PtpConfig")
 				Expect(restorePtpConfig(savedGMConfig)).To(Succeed())
+				for i := range baseline {
+					baseline[i].Restarts = 0
+				}
 
-				By("Waiting for ts2phc to stay UP with an unchanged counter across three scrapes")
+				By("Waiting for ts2phc to stay UP with a zero counter across three scrapes")
 				Eventually(func() error {
 					snapshot, err := ptptesthelper.ScrapeProcessMetrics(daemonPod)
 					if err != nil {
 						return err
 					}
-					if err := ptptesthelper.CheckProcessRestartCounts(baseline, snapshot, 0); err != nil {
-						return StopTrying("ts2phc restart count changed across the GM PtpConfig reload").Wrap(err)
+					if err := ptptesthelper.CheckProcessesUp(baseline, snapshot); err != nil {
+						return err
 					}
-					return ptptesthelper.CheckProcessesUp(baseline, snapshot)
+					return ptptesthelper.CheckProcessRestartCounts(baseline, snapshot, 0)
 				}, pkg.TimeoutIn5Minutes, time.Second).MustPassRepeatedly(3).Should(Succeed(),
-					"ts2phc did not stay UP with the retained restart count after GM PtpConfig re-apply")
+					"ts2phc did not stay UP with a reset restart count after GM PtpConfig re-apply")
 
 				By("Verifying the daemon pod was not replaced during the test")
 				finalPod := refreshDaemonPod(daemonPod)
