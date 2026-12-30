@@ -1,14 +1,68 @@
 package v2alpha1
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"gopkg.in/yaml.v3"
+	apiextensions "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions"
+	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
+	crdvalidation "k8s.io/apiextensions-apiserver/pkg/apiserver/validation"
+	utilyaml "k8s.io/apimachinery/pkg/util/yaml"
 )
+
+func TestHoldoverCapableTimeCRDValidation(t *testing.T) {
+	for _, dir := range []string{"config/crd/bases", "bundle/manifests", "manifests/stable"} {
+		t.Run(dir, func(t *testing.T) {
+			data, err := os.ReadFile(filepath.Join("..", "..", dir, "ptp.openshift.io_hardwareconfigs.yaml"))
+			require.NoError(t, err)
+
+			var crd apiextensionsv1.CustomResourceDefinition
+			require.NoError(t, utilyaml.NewYAMLOrJSONDecoder(bytes.NewReader(data), 4096).Decode(&crd))
+			var root *apiextensionsv1.JSONSchemaProps
+			for _, version := range crd.Spec.Versions {
+				if version.Name == "v2alpha1" {
+					require.NotNil(t, version.Schema)
+					root = version.Schema.OpenAPIV3Schema
+					break
+				}
+			}
+			require.NotNil(t, root)
+			structure := root.Properties["spec"].Properties["profile"].Properties["clockChain"].Properties["structure"]
+			require.NotNil(t, structure.Items)
+			require.NotNil(t, structure.Items.Schema)
+			holdover := structure.Items.Schema.Properties["dpll"].Properties["holdoverParameters"]
+			require.Contains(t, holdover.Properties, "holdoverCapableTime")
+
+			var schema apiextensions.JSONSchemaProps
+			require.NoError(t, apiextensionsv1.Convert_v1_JSONSchemaProps_To_apiextensions_JSONSchemaProps(&holdover, &schema, nil))
+			validator, _, err := crdvalidation.NewSchemaValidator(&schema)
+			require.NoError(t, err)
+
+			for _, tt := range []struct {
+				name   string
+				params map[string]interface{}
+				valid  bool
+			}{
+				{name: "omitted", params: map[string]interface{}{}, valid: true},
+				{name: "negative", params: map[string]interface{}{"holdoverCapableTime": int64(-1)}},
+				{name: "zero", params: map[string]interface{}{"holdoverCapableTime": int64(0)}},
+				{name: "one", params: map[string]interface{}{"holdoverCapableTime": int64(1)}, valid: true},
+				{name: "1800 seconds", params: map[string]interface{}{"holdoverCapableTime": int64(1800)}, valid: true},
+			} {
+				t.Run(tt.name, func(t *testing.T) {
+					result := validator.Validate(tt.params)
+					assert.Equal(t, tt.valid, result.IsValid(), "validation errors: %v", result.Errors)
+				})
+			}
+		})
+	}
+}
 
 func TestWPCHardwareConfigValidation(t *testing.T) {
 	// Load the test data file
