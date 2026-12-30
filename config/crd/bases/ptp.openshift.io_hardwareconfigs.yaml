@@ -697,6 +697,14 @@ spec:
                                     of the DPLL complex hardware parameters and the
                                     holdover specification threshold.
                                   properties:
+                                    holdoverCapableTime:
+                                      description: |-
+                                        HoldoverCapableTime is the time the clock must remain in the S2 (locked) state before it is
+                                        declared holdover capable (in seconds). Omit to use the default of 1800s (30 minutes).
+                                        If specified, the value must be at least 1.
+                                      format: int64
+                                      minimum: 1
+                                      type: integer
                                     localHoldoverTimeout:
                                       description: |-
                                         LocalHoldoverTimeout is the time the clock will stay in the holdover state before reaching the

@@ -528,6 +528,12 @@ type HoldoverParameters struct {
 	// LocalHoldoverTimeout is the time the clock will stay in the holdover state before reaching the
 	// LocalMaxHoldoverOffset (in seconds). Default - 14400s
 	LocalHoldoverTimeout uint64 `json:"localHoldoverTimeout,omitempty" yaml:"localHoldoverTimeout,omitempty"`
+
+	// HoldoverCapableTime is the time the clock must remain in the S2 (locked) state before it is
+	// declared holdover capable (in seconds). Omit to use the default of 1800s (30 minutes).
+	// If specified, the value must be at least 1.
+	// +kubebuilder:validation:Minimum=1
+	HoldoverCapableTime uint64 `json:"holdoverCapableTime,omitempty" yaml:"holdoverCapableTime,omitempty"`
 }
 
 // DPLL represents generic DPLL configuration within a synchronization subsystem.
